@@ -2,8 +2,8 @@
 
 Framework extraction workspace for the capability-gated planning harness.
 
-This repo starts as a design and migration track. The current proof implementation
-lives in:
+This repo is the framework extraction track. The current product proof
+implementation lives in:
 
 `C:\Users\Bartek\Documents\Playground\capability-gated-planning-harness`
 
@@ -37,3 +37,28 @@ Start here:
 - [Framework Design](docs/framework-design.md)
 - [Implementation Plan](docs/implementation-plan.md)
 
+## Current Implementation
+
+The first milestone is in place:
+
+```text
+src/
+  CapabilityFrame.Framework.Abstractions/
+    Durable envelopes, typed payload contracts, frame contracts,
+    reducer contracts, flow contracts, provider contracts.
+
+  CapabilityFrame.Framework.Core/
+    Typed graph reader, payload registry, frame registry,
+    flow registry, reducer batch builder, JSON payload helpers.
+
+tests/
+  CapabilityFrame.Framework.Tests/
+    Contract and helper tests proving typed payload registration,
+    typed graph reads, reducer batch writes, and registry behavior.
+```
+
+Run:
+
+```powershell
+dotnet test CapabilityFrameFramework.slnx
+```
