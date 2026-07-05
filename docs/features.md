@@ -103,31 +103,32 @@ The current runtime safely dispatches hook phases and accepts read-model
 patches. Validated directive application is still pending, so application code
 must not assume those directives affect canonical state yet.
 
-## Model Client Actor
+## Inference Provider Actor
 
-The runtime includes `ModelClientFrameActor`, an `IFrameActor` adapter over the
-domain-neutral `IModelClient` contract.
+The runtime includes `InferenceProviderFrameActor`, an `IFrameActor` adapter
+over the domain-neutral `IInferenceProvider` contract.
 
 ```csharp
-builder.Services.AddSingleton<IModelClient, MyProviderClient>();
+builder.Services.AddSingleton<IInferenceProvider, MyProviderClient>();
 
 builder.Services.AddCapabilityFrameRuntime(framework =>
 {
     framework
         .UseInMemoryStores()
         .AddFrame<MyFrame>()
-        .AddModelClientActor();
+        .AddInferenceProviderActor();
 });
 ```
 
-The actor handles model-backed frame actors, builds a `ModelClientRequest` from
-the frame prompt, manifest, output contract, and local context, extracts JSON
-from provider text, deserializes it to the frame output type, and attaches
+The actor handles model-backed frame actors, builds an
+`InferenceProviderRequest` from the frame prompt, manifest, output contract,
+local context, actor kind, and optional model id, extracts JSON from provider
+text, deserializes it to the frame output type, and attaches
 provider/model/token metadata to trace attributes.
 
 Concrete provider clients are intentionally not in the kernel. OpenAI,
 OpenRouter, Groq, local models, or hosted internal models can each implement
-`IModelClient` without changing frame or runtime code.
+`IInferenceProvider` without changing frame or runtime code.
 
 ## Output Validators
 
@@ -207,7 +208,7 @@ The current runtime slice implements:
 - build-time validation for duplicate ids and missing store configuration,
 - session creation,
 - serial frame execution,
-- model-client actor adapter,
+- inference-provider actor adapter,
 - artifact persistence,
 - output validation before reduction,
 - reducer-batch application,
@@ -219,7 +220,7 @@ The current runtime slice implements:
 - read-model refresh.
 
 The slice intentionally keeps persistence in memory and uses pluggable
-`IFrameActor` and `IModelClient` implementations. It does not yet include
+`IFrameActor` and `IInferenceProvider` implementations. It does not yet include
 concrete provider clients, primitive/submission validator decomposition, or full
 hook directive handling.
 

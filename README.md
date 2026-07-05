@@ -58,7 +58,7 @@ src/
 
   CapabilityFrame.Framework.Runtime/
     DI-friendly builder, frozen runtime descriptor, module registration,
-    actor registration, model-client actor adapter, output validator
+    actor registration, inference-provider actor adapter, output validator
     registration, hook/materializer registration, build-time validation,
     in-memory session state, serial work-item execution, output validation,
     flow dispatch, trace emission, read-model refresh, stored interaction
@@ -73,7 +73,7 @@ tests/
     Contract and helper tests proving typed payload registration,
     typed graph reads, reducer batch writes, registry behavior,
     runtime builder/DI behavior, frame execution, interaction submission
-    resume behavior, model-client actor execution, output validation rejection,
+    resume behavior, inference-provider actor execution, output validation rejection,
     and the ClarifyMissingIntent standard frame.
 ```
 

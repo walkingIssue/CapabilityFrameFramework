@@ -29,7 +29,7 @@ Implemented:
 - durable user submissions,
 - interaction submission reducers,
 - runtime resume after user submission,
-- model-client frame actor adapter,
+- inference-provider frame actor adapter,
 - output validator registration,
 - built-in interaction spec output validator,
 - artifact rejection status for invalid output.
@@ -296,8 +296,8 @@ adapter while preventing malformed model output from reaching reducers.
 
 Implemented:
 
-- `ModelClientFrameActor`,
-- `.AddModelClientActor()` builder extension,
+- `InferenceProviderFrameActor`,
+- `.AddInferenceProviderActor()` builder extension,
 - `IOutputValidator`,
 - `OutputValidator<TOutput>`,
 - `OutputValidationContext`,
@@ -311,8 +311,8 @@ Implemented:
 
 Definition of done:
 
-- an app can register an `IModelClient` in DI and add model dispatch with
-  `.AddModelClientActor()`,
+- an app can register an `IInferenceProvider` in DI and add model dispatch with
+  `.AddInferenceProviderActor()`,
 - provider text wrapped in JSON fences can be extracted and deserialized into
   the frame output type,
 - provider/model/token metadata is attached to trace,

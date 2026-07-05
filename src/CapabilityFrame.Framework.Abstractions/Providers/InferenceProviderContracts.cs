@@ -2,27 +2,27 @@ using CapabilityFrame.Framework.Abstractions.Frames;
 
 namespace CapabilityFrame.Framework.Abstractions.Providers;
 
-public interface IModelClient
+public interface IInferenceProvider
 {
-    Task<ModelClientResponse> CompleteAsync(
-        ModelClientRequest request,
+    Task<InferenceProviderResponse> CompleteAsync(
+        InferenceProviderRequest request,
         CancellationToken cancellationToken);
 }
 
-public sealed record ModelClientRequest(
+public sealed record InferenceProviderRequest(
     string FrameId,
     ActorKind Actor,
+    string? ModelId,
     string SystemInstructions,
     string LocalContextJson,
     CapabilityManifest Manifest,
     OutputContract OutputContract,
     string UserPrompt);
 
-public sealed record ModelClientResponse(
+public sealed record InferenceProviderResponse(
     string RawText,
     string? RawJson,
     string ProviderName,
-    string ModelName,
+    string ModelId,
     int? InputTokens,
     int? OutputTokens);
-

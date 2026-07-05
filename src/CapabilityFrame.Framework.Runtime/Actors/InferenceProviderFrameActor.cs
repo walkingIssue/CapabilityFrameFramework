@@ -4,23 +4,55 @@ using CapabilityFrame.Framework.Abstractions.Providers;
 
 namespace CapabilityFrame.Framework.Runtime.Actors;
 
-public sealed class ModelClientFrameActor : IFrameActor
+public sealed record InferenceProviderFrameActorOptions(
+    IReadOnlyDictionary<ActorKind, string> ModelIds)
 {
-    private readonly IModelClient _modelClient;
+    public static InferenceProviderFrameActorOptions Empty { get; } = new(
+        new Dictionary<ActorKind, string>());
+
+    public string? ResolveModelId(ActorKind actor)
+    {
+        return ModelIds.TryGetValue(actor, out var modelId)
+            ? modelId
+            : null;
+    }
+}
+
+public sealed class InferenceProviderFrameActor : IFrameActor
+{
+    private readonly IInferenceProvider _inferenceProvider;
+    private readonly InferenceProviderFrameActorOptions _options;
     private readonly JsonSerializerOptions _jsonOptions;
 
-    public ModelClientFrameActor(IModelClient modelClient)
-        : this(modelClient, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+    public InferenceProviderFrameActor(IInferenceProvider inferenceProvider)
+        : this(
+            inferenceProvider,
+            InferenceProviderFrameActorOptions.Empty,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))
     {
     }
 
-    public ModelClientFrameActor(IModelClient modelClient, JsonSerializerOptions jsonOptions)
+    public InferenceProviderFrameActor(
+        IInferenceProvider inferenceProvider,
+        InferenceProviderFrameActorOptions options)
+        : this(
+            inferenceProvider,
+            options,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))
     {
-        _modelClient = modelClient ?? throw new ArgumentNullException(nameof(modelClient));
+    }
+
+    public InferenceProviderFrameActor(
+        IInferenceProvider inferenceProvider,
+        InferenceProviderFrameActorOptions options,
+        JsonSerializerOptions jsonOptions)
+    {
+        _inferenceProvider = inferenceProvider ?? throw new ArgumentNullException(nameof(inferenceProvider));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
         _jsonOptions = jsonOptions ?? throw new ArgumentNullException(nameof(jsonOptions));
     }
 
-    public string Id => "model_client_actor";
+    public string Id => "inference_provider_actor";
 
     public bool CanHandle(FrameActorContext context)
     {
@@ -37,23 +69,24 @@ public sealed class ModelClientFrameActor : IFrameActor
             context.LocalContext,
             context.LocalContext.GetType(),
             _jsonOptions);
-        var response = await _modelClient.CompleteAsync(new ModelClientRequest(
+        var response = await _inferenceProvider.CompleteAsync(new InferenceProviderRequest(
             context.Frame.Id,
             context.Frame.ActiveActor,
+            _options.ResolveModelId(context.Frame.ActiveActor),
             context.Prompt.SystemInstructions,
             localContextJson,
             context.Frame.Manifest,
             context.Frame.OutputContract,
             context.Prompt.UserPrompt), cancellationToken);
-        var rawJson = ModelJsonExtractor.Extract(response.RawJson, response.RawText);
+        var rawJson = InferenceJsonExtractor.Extract(response.RawJson, response.RawText);
         var output = JsonSerializer.Deserialize(rawJson, context.OutputType, _jsonOptions)
             ?? throw new InvalidOperationException(
-                $"Model client '{response.ProviderName}' returned null output for '{context.OutputType.Name}'.");
+                $"Inference provider '{response.ProviderName}' returned null output for '{context.OutputType.Name}'.");
 
         var attributes = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["provider"] = response.ProviderName,
-            ["model"] = response.ModelName
+            ["model"] = response.ModelId
         };
         if (response.InputTokens is not null)
         {
@@ -69,7 +102,7 @@ public sealed class ModelClientFrameActor : IFrameActor
     }
 }
 
-internal static class ModelJsonExtractor
+internal static class InferenceJsonExtractor
 {
     public static string Extract(string? rawJson, string rawText)
     {
@@ -101,7 +134,7 @@ internal static class ModelJsonExtractor
             return arrayCandidate;
         }
 
-        throw new InvalidOperationException("Model response did not contain valid JSON.");
+        throw new InvalidOperationException("Inference provider response did not contain valid JSON.");
     }
 
     private static string StripMarkdownFence(string value)

@@ -11,12 +11,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace CapabilityFrame.Framework.Tests;
 
-public sealed class ModelClientFrameActorTests
+public sealed class InferenceProviderFrameActorTests
 {
     [Fact]
-    public async Task Runtime_CanExecuteFrameThroughModelClientActor()
+    public async Task Runtime_CanExecuteFrameThroughInferenceProviderActor()
     {
-        var modelClient = new StubModelClient(new ModelClientResponse(
+        var inferenceProvider = new StubInferenceProvider(new InferenceProviderResponse(
             RawText: """
             ```json
             {"message":"hello from model"}
@@ -24,38 +24,44 @@ public sealed class ModelClientFrameActorTests
             """,
             RawJson: null,
             ProviderName: "stub-provider",
-            ModelName: "stub-small",
+            ModelId: "stub-small",
             InputTokens: 12,
             OutputTokens: 5));
         var services = new ServiceCollection();
-        services.AddSingleton<IModelClient>(modelClient);
+        services.AddSingleton<IInferenceProvider>(inferenceProvider);
+        services.AddSingleton(new InferenceProviderFrameActorOptions(
+            new Dictionary<ActorKind, string>
+            {
+                [ActorKind.SmallModel] = "stub-small"
+            }));
         using var provider = services.BuildServiceProvider();
         var runtime = CapabilityFrameRuntime
             .CreateBuilder()
             .UseInMemoryStores()
             .AddFrame(new EchoFrameDefinition())
-            .AddModelClientActor()
+            .AddInferenceProviderActor()
             .Build(provider);
 
         await runtime.StartSessionAsync(new StartSessionRequest(
-            "model_actor_session",
+            "inference_actor_session",
             "Echo this.",
             [],
             [],
-            [OpenWorkItem("work_echo", "model_actor_session", "EchoWork")]));
+            [OpenWorkItem("work_echo", "inference_actor_session", "EchoWork")]));
 
-        var result = await runtime.RunUntilBlockedAsync("model_actor_session");
+        var result = await runtime.RunUntilBlockedAsync("inference_actor_session");
 
         Assert.Equal(RuntimeRunStatus.NoOpenWork, result.Status);
         var artifact = Assert.Single(result.Snapshot.Artifacts);
         Assert.Equal(ArtifactValidationStatus.Accepted, artifact.ValidationStatus);
         Assert.Equal("""{"message":"hello from model"}""", artifact.RawJson);
         Assert.Contains(result.Snapshot.Trace, trace =>
-            trace.Attributes.TryGetValue("provider", out var provider) && provider == "stub-provider");
+            trace.Attributes.TryGetValue("provider", out var providerName) && providerName == "stub-provider");
         Assert.Contains(result.Snapshot.Trace, trace =>
             trace.Attributes.TryGetValue("model", out var model) && model == "stub-small");
-        var request = Assert.Single(modelClient.Requests);
+        var request = Assert.Single(inferenceProvider.Requests);
         Assert.Equal("EchoOutput", request.OutputContract.ArtifactKind);
+        Assert.Equal("stub-small", request.ModelId);
     }
 
     [Fact]
@@ -114,19 +120,19 @@ public sealed class ModelClientFrameActorTests
     }
 }
 
-public sealed class StubModelClient : IModelClient
+public sealed class StubInferenceProvider : IInferenceProvider
 {
-    private readonly ModelClientResponse _response;
+    private readonly InferenceProviderResponse _response;
 
-    public StubModelClient(ModelClientResponse response)
+    public StubInferenceProvider(InferenceProviderResponse response)
     {
         _response = response;
     }
 
-    public List<ModelClientRequest> Requests { get; } = [];
+    public List<InferenceProviderRequest> Requests { get; } = [];
 
-    public Task<ModelClientResponse> CompleteAsync(
-        ModelClientRequest request,
+    public Task<InferenceProviderResponse> CompleteAsync(
+        InferenceProviderRequest request,
         CancellationToken cancellationToken)
     {
         Requests.Add(request);

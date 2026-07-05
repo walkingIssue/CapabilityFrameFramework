@@ -2,12 +2,12 @@ using CapabilityFrame.Framework.Runtime.Builder;
 
 namespace CapabilityFrame.Framework.Runtime.Actors;
 
-public static class ModelClientFrameActorBuilderExtensions
+public static class InferenceProviderFrameActorBuilderExtensions
 {
-    public static ICapabilityFrameBuilder AddModelClientActor(
+    public static ICapabilityFrameBuilder AddInferenceProviderActor(
         this ICapabilityFrameBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        return builder.AddActor<ModelClientFrameActor>();
+        return builder.AddActor<InferenceProviderFrameActor>();
     }
 }

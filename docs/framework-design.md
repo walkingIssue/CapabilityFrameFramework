@@ -29,7 +29,7 @@ The current harness already contains useful framework-grade envelopes:
 - `CapabilityFrame`, `CapabilityManifest`, `OutputContract`, `TransitionPolicy`
 - `GraphNode`, `GraphEdge`, `WorkItem`
 - `ModelArtifact`, `InteractionSpec`, `UserSubmission`, `StateEvent`
-- provider contracts such as `IModelClient`
+- provider contracts such as `IInferenceProvider`
 - a validation layer for artifacts, interaction specs, and submissions
 
 The pressure points are concentrated in `HarnessRuntime`:
@@ -90,8 +90,8 @@ The runtime should provide:
 The current framework implementation has moved past pure composition. It now
 has an in-memory runtime loop that can start sessions, execute serial work
 items through registered frame definitions and actors, dispatch provider-backed
-model frames through `IModelClient`, validate outputs before reduction, persist
-artifacts, apply reducer batches, dispatch flow rules, emit trace records,
+model frames through `IInferenceProvider`, validate outputs before reduction,
+persist artifacts, apply reducer batches, dispatch flow rules, emit trace records,
 refresh read models, stop for stored interaction specs, accept durable user
 submissions, reduce those submissions, and resume execution.
 
@@ -116,7 +116,7 @@ CapabilityFrame.Framework.Runtime
   read model refresh, and DI-friendly runtime composition.
 
 CapabilityFrame.Framework.Testing
-  Fake model clients, scripted frame outputs, in-memory stores,
+  Fake inference providers, scripted frame outputs, in-memory stores,
   golden trace assertions.
 
 Domain packs
