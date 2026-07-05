@@ -9,10 +9,10 @@ namespace CapabilityFrame.Framework.Abstractions.Flow;
 public sealed record FrameFlowContext(
     FrameworkSession Session,
     CapabilityFrameEnvelope CurrentFrame,
-    PlanningWorkItem WorkItem,
+    WorkItem WorkItem,
     GraphSnapshot Graph,
     ModelArtifact? Artifact,
-    IReadOnlyList<PlanningWorkItem> OpenWorkItems,
+    IReadOnlyList<WorkItem> OpenWorkItems,
     IReadOnlyList<FrameFlowIntentView> Intents);
 
 public sealed record FrameFlowIntentView(
@@ -25,7 +25,7 @@ public sealed record FrameFlowDecision(
     string RuleId,
     FrameFlowDecisionKind Kind,
     string Rationale,
-    IReadOnlyList<PlanningWorkItem> WorkItemsToAdd);
+    IReadOnlyList<WorkItem> WorkItemsToAdd);
 
 public enum FrameFlowDecisionKind
 {

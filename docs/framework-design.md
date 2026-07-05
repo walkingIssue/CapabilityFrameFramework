@@ -1,5 +1,8 @@
 # Capability Frame Framework Design
 
+This framework is a traceability and authority kernel for model-mediated work.
+Planning is one possible domain effect, not the framework's core effect.
+
 ## Cognitive Policy
 
 This extraction uses **Abstraction Fitness With Migration Proof**.
@@ -7,24 +10,24 @@ This extraction uses **Abstraction Fitness With Migration Proof**.
 Before creating a framework abstraction, ask:
 
 1. What abstraction is this really?
-   Kernel primitive, frame definition, flow rule, graph payload, reducer, projection materializer, provider adapter, domain pack, or UI concern.
+   Kernel primitive, frame definition, flow rule, graph payload, reducer, trace hook, read model materializer, provider adapter, domain pack, or UI concern.
 2. What migration proves it is real?
    The abstraction must absorb one existing behavior from the current harness.
 3. What must remain domain-neutral?
-   The kernel may know about frames, graph state, contracts, flow, evidence, interactions, reducers, and projection. It must not know about travel, hotels, routes, gyms, or itineraries except through domain packs.
+   The kernel may know about frames, graph state, contracts, flow, evidence, trace, interactions, reducers, hooks, and read models. It must not know about a product domain except through domain packs.
 4. What is the smallest reversible move?
    Each migration should keep the old harness behavior testable and avoid a big-bang rewrite.
 5. What is the author experience?
    If adding a new model capability still requires editing a large runtime switch, the extraction failed.
 
-Committed frame: this is a framework/kernel extraction, not a travel-app refactor and not a speculative rewrite.
+Committed frame: this is a framework/kernel extraction for traceable model-mediated work, not a product-domain refactor and not a speculative rewrite.
 
 ## Codebase Reading Summary
 
 The current harness already contains useful framework-grade envelopes:
 
 - `CapabilityFrame`, `CapabilityManifest`, `OutputContract`, `TransitionPolicy`
-- `PlanningNode`, `PlanningEdge`, `PlanningWorkItem`
+- `GraphNode`, `GraphEdge`, `WorkItem`
 - `ModelArtifact`, `InteractionSpec`, `UserSubmission`, `StateEvent`
 - provider contracts such as `IModelClient`
 - a validation layer for artifacts, interaction specs, and submissions
@@ -37,10 +40,10 @@ The pressure points are concentrated in `HarnessRuntime`:
 - artifact reducers live in the runtime,
 - frame flow and readiness guards live inside specific reducers,
 - typed graph payloads are mostly ad hoc JSON parsing,
-- projection materialization mixes generic concepts with demo-domain aliases,
+- read model materialization mixes generic concepts with demo-domain aliases,
 - validation is centralized rather than contract-specific.
 
-The current shape proves the product loop, but it is not yet an authorable framework.
+The current shape proves one product loop, but it is not yet an authorable framework.
 
 ## Design Goals
 
@@ -52,7 +55,8 @@ The framework should let an application author define:
 - local context builders,
 - reducers,
 - frame flow rules,
-- projection materializers,
+- trace hooks,
+- read model materializers,
 - provider/tool capabilities,
 - interaction primitive contracts.
 
@@ -69,7 +73,8 @@ The runtime should provide:
 - reducer batch application,
 - trace and evidence plumbing,
 - frame flow routing,
-- projection refresh.
+- hook dispatch,
+- read model refresh.
 
 ## Non-Goals For The First Extraction
 
@@ -77,7 +82,7 @@ The runtime should provide:
 - No persistence schema design beyond preserving JSON envelopes.
 - No full authority-policy DSL yet.
 - No real package publishing.
-- No travel-specific framework kernel types.
+- No product-domain-specific framework kernel types.
 - No attempt to make every existing node strongly typed immediately.
 
 ## Layered Architecture
@@ -88,11 +93,12 @@ CapabilityFrame.Framework.Abstractions
 
 CapabilityFrame.Framework.Core
   Typed graph payload registry, frame registry, contract registry,
-  reducer batches, frame flow router, and validation hooks.
+  reducer batches, frame flow router, trace contracts, and validation hooks.
 
 CapabilityFrame.Framework.Runtime
   Session runtime, agenda loop, model dispatch, artifact persistence,
-  interaction storage, state event application, projection refresh.
+  interaction storage, state event application, trace hook dispatch,
+  read model refresh.
 
 CapabilityFrame.Framework.Testing
   Fake model clients, scripted frame outputs, in-memory stores,
@@ -100,11 +106,24 @@ CapabilityFrame.Framework.Testing
 
 Domain packs
   Optional packages that register graph payloads, frame definitions,
-  flow rules, validators, projection materializers, and provider tools.
+  flow rules, validators, trace hooks, read model materializers, and provider tools.
 
 Applications
   Compose the framework, domain packs, providers, storage, API, and UI.
 ```
+
+## Framework Effect
+
+The framework does not promise that the model will plan, book, diagnose, draft,
+or optimize. It promises that model-mediated work happens inside explicit
+frames, produces validated artifacts, asks users through stored interaction
+specs, reduces state through harness-owned code, and leaves a retrievable trace.
+
+Application value comes from the domain pack and product code layered on top of
+that kernel. The same core should support travel planning, research workflows,
+document drafting, software delivery, classroom tutoring, or any other domain
+where the product needs auditable interaction between user, model, harness, and
+external providers.
 
 ## Core Concepts
 
@@ -150,8 +169,8 @@ public sealed record TypedNode<TPayload>(
 Graph queries should look like:
 
 ```csharp
-var tripDates = context.Graph
-    .Of<TripDatesPayload>()
+var timeWindow = context.Graph
+    .Of<TimeWindowPayload>()
     .Accepted()
     .LatestOrDefault();
 ```
@@ -160,7 +179,7 @@ Reducers should write:
 
 ```csharp
 batch.AddNode(
-    new TripDatesPayload(start, end),
+    new TimeWindowPayload(start, end),
     authority: NodeAuthority.UserConfirmed,
     status: NodeStatus.Accepted);
 ```
@@ -228,8 +247,9 @@ Reducers do not mutate state directly. They return a batch.
 ```csharp
 public sealed record ReducerResult(
     IReadOnlyList<StateEventDraft> Events,
-    IReadOnlyList<GraphMutation> Mutations,
-    IReadOnlyList<WorkItemMutation> WorkItems,
+    IReadOnlyList<GraphMutation> GraphMutations,
+    IReadOnlyList<InteractionSpecDraft> InteractionSpecs,
+    IReadOnlyList<WorkItemMutation> WorkItemMutations,
     IReadOnlyList<FrameFlowIntent> FlowIntents);
 ```
 
@@ -252,10 +272,10 @@ public interface IFrameFlowRule
 
 Examples:
 
-- `MissingFactBeforeProjectionRule`
-- `ConcreteContinuityBeforeProjectionRule`
+- `MissingFactBeforeContinuationRule`
+- `ConcreteContinuityBeforeCommitmentRule`
 - `FollowUpResearchTaskRule`
-- `BookableRequiresCompleteTermsRule`
+- `SideEffectRequiresCompleteTermsRule`
 - `UserConfirmationBoundaryRule`
 - `LoopGuardRule`
 
@@ -292,6 +312,38 @@ Travel route legs, software deployment handoffs, appointment transitions, invent
 
 Travel-specific aliases such as `routeLegs` belong in a domain pack or adapter, not in the framework kernel.
 
+### Trace Hooks
+
+Trace is a framework primitive, not a logging afterthought. Applications should
+be able to ask "why does this state exist?" and follow the chain through work
+item, frame, artifact, interaction spec, user submission, reducer event, graph
+mutation, provider call, and evidence.
+
+```csharp
+public interface ITraceHook
+{
+    string Id { get; }
+    ValueTask OnTraceAsync(
+        TraceHookContext context,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ITraceReader
+{
+    ValueTask<IReadOnlyList<TraceRecord>> ReadSessionAsync(
+        string sessionId,
+        CancellationToken cancellationToken = default);
+
+    ValueTask<IReadOnlyList<TraceRecord>> ReadSubjectAsync(
+        TraceSubject subject,
+        CancellationToken cancellationToken = default);
+}
+```
+
+Hooks are how product code builds indexes, analytics, read models, audit views,
+external synchronization, and safety monitors without taking ownership of the
+kernel state machine.
+
 ## Extension Points
 
 ### Registries
@@ -314,20 +366,26 @@ public interface IFrameFlowRegistry
     void Add<TFlowRule>() where TFlowRule : IFrameFlowRule;
     IReadOnlyList<IFrameFlowRule> OrderedRules { get; }
 }
+
+public interface ITraceReader
+{
+    ValueTask<IReadOnlyList<TraceRecord>> ReadSessionAsync(string sessionId);
+    ValueTask<IReadOnlyList<TraceRecord>> ReadSubjectAsync(TraceSubject subject);
+}
 ```
 
 ### Application Composition
 
 ```csharp
-builder.Graph.RegisterPayload<TripDatesPayload>();
+builder.Graph.RegisterPayload<TimeWindowPayload>();
 builder.Graph.RegisterPayload<ContinuityLinkPayload>();
 
 builder.Frames.Register<ClarifyMissingIntentFrame>();
 builder.Frames.Register<ResearchCandidateSetFrame>();
 builder.Frames.Register<AssessCommitmentReadinessFrame>();
 
-builder.Flow.Add<MissingFactBeforeProjectionRule>();
-builder.Flow.Add<ConcreteContinuityBeforeProjectionRule>();
+builder.Flow.Add<MissingFactBeforeContinuationRule>();
+builder.Flow.Add<ConcreteContinuityBeforeCommitmentRule>();
 
 builder.DomainPacks.Add<TravelDemoPack>();
 ```
@@ -366,5 +424,4 @@ An abstraction is accepted only when:
 - tests prove behavior did not regress,
 - authoring code got simpler,
 - the runtime switch or monolithic validator got smaller,
-- no travel-specific knowledge moved into the kernel.
-
+- no product-domain-specific knowledge moved into the kernel.

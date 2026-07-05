@@ -64,7 +64,7 @@ public enum ProviderAccessPolicy
 
 public enum RiskPolicy
 {
-    LowRiskPlanning,
+    LowRiskWork,
     ConfirmationBoundary,
     ExternalSideEffectBoundary
 }
@@ -109,14 +109,14 @@ public sealed record PromptSpec(
 
 public sealed record FrameExecutionContext(
     FrameworkSession Session,
-    PlanningWorkItem WorkItem,
+    WorkItem WorkItem,
     GraphSnapshot Graph,
-    IReadOnlyList<PlanningWorkItem> OpenWorkItems);
+    IReadOnlyList<WorkItem> OpenWorkItems);
 
 public sealed record FrameReductionContext(
     FrameworkSession Session,
     CapabilityFrameEnvelope Frame,
-    PlanningWorkItem WorkItem,
+    WorkItem WorkItem,
     GraphSnapshot Graph);
 
 public interface ICapabilityFrameDefinition

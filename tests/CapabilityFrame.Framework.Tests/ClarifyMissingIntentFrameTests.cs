@@ -22,8 +22,8 @@ public sealed class ClarifyMissingIntentFrameTests
         var missingIntent = frame.BuildContext(context);
 
         Assert.Equal("node_question", missingIntent.QuestionNodeId);
-        Assert.Equal("trip_dates", missingIntent.QuestionKind);
-        Assert.Equal("What dates should this plan use?", missingIntent.Prompt);
+        Assert.Equal("time_window", missingIntent.QuestionKind);
+        Assert.Equal("What time window should this work use?", missingIntent.Prompt);
         Assert.Contains(StandardPrimitiveNames.DateRange, missingIntent.AllowedPrimitiveNames);
         Assert.Contains(StandardPrimitiveNames.FreeformText, missingIntent.AllowedPrimitiveNames);
     }
@@ -34,16 +34,16 @@ public sealed class ClarifyMissingIntentFrameTests
         var frame = new ClarifyMissingIntentFrame();
         var prompt = frame.BuildPrompt(new MissingIntentContext(
             "node_question",
-            "travel_arrival_context",
-            "Where are you starting from?",
+            "operating_context",
+            "What context should this work use?",
             [
                 StandardPrimitiveNames.ExplanationText,
                 StandardPrimitiveNames.FreeformText
             ]));
 
         Assert.Contains("Do not assume a fixed application domain", prompt.UserPrompt);
-        Assert.Contains("travel_arrival_context", prompt.UserPrompt);
-        Assert.Contains("Where are you starting from?", prompt.UserPrompt);
+        Assert.Contains("operating_context", prompt.UserPrompt);
+        Assert.Contains("What context should this work use?", prompt.UserPrompt);
         Assert.DoesNotContain("hotel", prompt.UserPrompt, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -60,9 +60,9 @@ public sealed class ClarifyMissingIntentFrameTests
                     StandardPrimitiveNames.ExplanationText,
                     """{"text":"I need this before I can safely continue."}"""),
                 new InteractionComponentOutput(
-                    "trip_dates",
+                    "time_window",
                     StandardPrimitiveNames.DateRange,
-                    """{"label":"What dates should this plan use?"}""")
+                    """{"label":"What time window should this work use?"}""")
             ]);
         var artifact = new ValidatedArtifact<InteractionSpecOutput>(
             new ModelArtifact(
@@ -132,19 +132,19 @@ public sealed class ClarifyMissingIntentFrameTests
             "session_1",
             3,
             "Active",
-            "Plan something.",
+            "Do a piece of work.",
             DateTimeOffset.UtcNow,
             DateTimeOffset.UtcNow);
     }
 
-    private static PlanningWorkItem CreateWorkItem(string sourceNodeId)
+    private static WorkItem CreateWorkItem(string sourceNodeId)
     {
-        return new PlanningWorkItem(
+        return new WorkItem(
             "work_1",
             "session_1",
             StandardWorkItemKinds.ClarifyMissingIntent,
             WorkItemStatus.Open,
-            "Ask for missing planning information.",
+            "Ask for missing work context.",
             3,
             [sourceNodeId],
             sourceNodeId,
@@ -163,8 +163,8 @@ public sealed class ClarifyMissingIntentFrameTests
             OpenQuestionPayload.Kind,
             OpenQuestionPayload.SchemaVersion,
             json.Serialize(new OpenQuestionPayload(
-                "trip_dates",
-                "What dates should this plan use?")),
+                "time_window",
+                "What time window should this work use?")),
             NodeAuthority.HarnessDerived,
             NodeStatus.NeedsConfirmation,
             [],
@@ -180,4 +180,3 @@ public sealed class ClarifyMissingIntentFrameTests
             []);
     }
 }
-

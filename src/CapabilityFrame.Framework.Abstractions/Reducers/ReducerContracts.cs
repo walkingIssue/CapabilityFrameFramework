@@ -25,9 +25,9 @@ public sealed record AddGraphEdge(GraphEdge Edge) : GraphMutation;
 
 public abstract record WorkItemMutation;
 
-public sealed record AddWorkItem(PlanningWorkItem WorkItem) : WorkItemMutation;
+public sealed record AddWorkItem(WorkItem WorkItem) : WorkItemMutation;
 
-public sealed record UpdateWorkItem(PlanningWorkItem WorkItem) : WorkItemMutation;
+public sealed record UpdateWorkItem(WorkItem WorkItem) : WorkItemMutation;
 
 public sealed record FrameFlowIntent(
     string Intent,

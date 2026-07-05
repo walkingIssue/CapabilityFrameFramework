@@ -1,13 +1,13 @@
 # Capability Frame Framework
 
-Framework extraction workspace for the capability-gated planning harness.
+Framework extraction workspace for capability-frame applications.
 
 This repo is the framework extraction track. The current product proof
 implementation lives in:
 
 `C:\Users\Bartek\Documents\Playground\capability-gated-planning-harness`
 
-The goal is to extract a domain-neutral framework for model-governed workflows:
+The goal is to extract a domain-neutral framework for traceable model-mediated work:
 
 - typed graph payloads over durable JSON envelopes,
 - authorable capability frames,
@@ -15,7 +15,8 @@ The goal is to extract a domain-neutral framework for model-governed workflows:
 - frame flow routing and guard policies,
 - reducer batches with traceable state events,
 - stored interaction specs and submission parsing,
-- projection materializers,
+- trace readers and hooks,
+- derived read model materializers,
 - domain packs layered outside the kernel.
 
 Core invariant:
@@ -28,12 +29,13 @@ The framework exposes scoped capabilities to exactly one active actor at a time.
 Models produce frame-scoped artifacts.
 Users act through stored, validated interaction specs.
 The framework alone reduces artifacts and submissions into canonical graph state.
-Projection is derived from graph state.
-Every mutation is traceable to its frame, artifact, submission, and evidence.
+Read models are derived from graph and trace state.
+Every mutation is traceable to its work item, frame, artifact, submission, provider call, and evidence.
 ```
 
 Start here:
 
+- [Definitions](docs/definitions.md)
 - [Framework Design](docs/framework-design.md)
 - [Implementation Plan](docs/implementation-plan.md)
 

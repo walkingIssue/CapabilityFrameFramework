@@ -1,6 +1,6 @@
 namespace CapabilityFrame.Framework.Abstractions.WorkItems;
 
-public sealed record PlanningWorkItem(
+public sealed record WorkItem(
     string Id,
     string SessionId,
     string Kind,

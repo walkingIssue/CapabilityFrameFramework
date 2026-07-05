@@ -103,7 +103,7 @@ public sealed class ReducerBatchBuilder
         return edge;
     }
 
-    public PlanningWorkItem AddWorkItem(
+    public WorkItem AddWorkItem(
         string kind,
         string goal,
         WorkItemStatus status = WorkItemStatus.Open,
@@ -118,7 +118,7 @@ public sealed class ReducerBatchBuilder
         }
 
         var now = createdAt ?? DateTimeOffset.UtcNow;
-        var workItem = new PlanningWorkItem(
+        var workItem = new WorkItem(
             Id: _ids.NewId("work"),
             SessionId: _sessionId,
             Kind: kind,

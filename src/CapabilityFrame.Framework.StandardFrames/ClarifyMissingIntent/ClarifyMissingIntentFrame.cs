@@ -26,7 +26,7 @@ public sealed class ClarifyMissingIntentFrame
         [new ModelToolCapability(StandardModelToolNames.EmitInteractionSpec)],
         AllowedPrimitives.Select(name => new InteractionPrimitiveCapability(name)).ToArray(),
         ProviderAccessPolicy.None,
-        RiskPolicy.LowRiskPlanning);
+        RiskPolicy.LowRiskWork);
 
     public override OutputContract<InteractionSpecOutput> OutputContract { get; } = new(
         ArtifactKind: StandardArtifactKinds.InteractionSpecProposal,
@@ -63,8 +63,8 @@ public sealed class ClarifyMissingIntentFrame
             Return exactly one JSON object and no markdown.
             The current frame allows ExplanationText, DateRange, and FreeformText.
             Use the local context questionKind and prompt. Do not assume a fixed application domain.
-            Use DateRange only for trip_dates or date-window questions.
-            Use exactly one FreeformText component for other missing load-bearing planning facts.
+            Use DateRange only when the questionKind or prompt is explicitly asking for a date range or time window.
+            Use exactly one FreeformText component for other missing load-bearing work context.
             Do not ask for credentials, payment, exact home address, passport data, or sensitive personal data unless a future frame explicitly authorizes it.
 
             Local context:
@@ -119,4 +119,3 @@ public sealed class ClarifyMissingIntentFrame
         return batch.Build();
     }
 }
-

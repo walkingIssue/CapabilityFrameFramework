@@ -11,11 +11,11 @@ public sealed class GraphPayloadTests
     {
         var registry = new GraphPayloadRegistry();
 
-        registry.Register<TripDatesPayload>();
+        registry.Register<TimeWindowPayload>();
 
-        var descriptor = registry.Resolve("fact.trip_dates", "v1");
-        Assert.Equal(typeof(TripDatesPayload), descriptor.PayloadType);
-        Assert.Equal("fact.trip_dates", descriptor.Kind);
+        var descriptor = registry.Resolve("fact.time_window", "v1");
+        Assert.Equal(typeof(TimeWindowPayload), descriptor.PayloadType);
+        Assert.Equal("fact.time_window", descriptor.Kind);
         Assert.Equal("v1", descriptor.SchemaVersion);
     }
 
@@ -23,10 +23,10 @@ public sealed class GraphPayloadTests
     public void PayloadRegistry_RejectsConflictingPayloadRegistration()
     {
         var registry = new GraphPayloadRegistry();
-        registry.Register<TripDatesPayload>();
+        registry.Register<TimeWindowPayload>();
 
         var error = Assert.Throws<InvalidOperationException>(
-            registry.Register<ConflictingTripDatesPayload>);
+            registry.Register<ConflictingTimeWindowPayload>);
 
         Assert.Contains("already registered", error.Message);
     }
@@ -38,9 +38,9 @@ public sealed class GraphPayloadTests
         var early = new GraphNode(
             Id: "node_1",
             SessionId: "session_1",
-            Kind: TripDatesPayload.Kind,
-            SchemaVersion: TripDatesPayload.SchemaVersion,
-            PayloadJson: json.Serialize(new TripDatesPayload(new DateOnly(2026, 10, 6), new DateOnly(2026, 10, 18))),
+            Kind: TimeWindowPayload.Kind,
+            SchemaVersion: TimeWindowPayload.SchemaVersion,
+            PayloadJson: json.Serialize(new TimeWindowPayload(new DateOnly(2026, 10, 6), new DateOnly(2026, 10, 18))),
             Authority: NodeAuthority.UserConfirmed,
             Status: NodeStatus.Accepted,
             SourceArtifactIds: [],
@@ -51,14 +51,14 @@ public sealed class GraphPayloadTests
         var rejected = early with
         {
             Id = "node_2",
-            PayloadJson = json.Serialize(new TripDatesPayload(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 5))),
+            PayloadJson = json.Serialize(new TimeWindowPayload(new DateOnly(2026, 11, 1), new DateOnly(2026, 11, 5))),
             Status = NodeStatus.Rejected,
             CreatedAt = early.CreatedAt.AddMinutes(1)
         };
         var latest = early with
         {
             Id = "node_3",
-            PayloadJson = json.Serialize(new TripDatesPayload(new DateOnly(2026, 12, 20), new DateOnly(2026, 12, 27))),
+            PayloadJson = json.Serialize(new TimeWindowPayload(new DateOnly(2026, 12, 20), new DateOnly(2026, 12, 27))),
             CreatedAt = early.CreatedAt.AddMinutes(2)
         };
         var snapshot = new GraphSnapshot(
@@ -68,7 +68,7 @@ public sealed class GraphPayloadTests
             []);
 
         var node = snapshot.ReadTyped(json)
-            .Of<TripDatesPayload>()
+            .Of<TimeWindowPayload>()
             .Accepted()
             .Latest();
 
@@ -78,15 +78,14 @@ public sealed class GraphPayloadTests
     }
 }
 
-public sealed record TripDatesPayload(DateOnly StartDate, DateOnly EndDate) : IGraphPayload
+public sealed record TimeWindowPayload(DateOnly StartDate, DateOnly EndDate) : IGraphPayload
 {
-    public static string Kind => "fact.trip_dates";
+    public static string Kind => "fact.time_window";
     public static string SchemaVersion => "v1";
 }
 
-public sealed record ConflictingTripDatesPayload(string Value) : IGraphPayload
+public sealed record ConflictingTimeWindowPayload(string Value) : IGraphPayload
 {
-    public static string Kind => "fact.trip_dates";
+    public static string Kind => "fact.time_window";
     public static string SchemaVersion => "v1";
 }
-

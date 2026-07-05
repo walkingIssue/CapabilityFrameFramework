@@ -16,44 +16,44 @@ public sealed class ReducerBatchBuilderTests
             revision: 4,
             ids: new SequentialIdGenerator());
 
-        var dates = builder.AddNode(
-            new TripDatesPayload(new DateOnly(2026, 10, 6), new DateOnly(2026, 10, 18)),
+        var window = builder.AddNode(
+            new TimeWindowPayload(new DateOnly(2026, 10, 6), new DateOnly(2026, 10, 18)),
             NodeAuthority.UserConfirmed,
             NodeStatus.Accepted,
             sourceSubmissionIds: ["submission_1"]);
         var question = builder.AddNode(
-            new TestOpenQuestionPayload("travel_arrival_context", "Where are you starting from?"),
+            new TestOpenQuestionPayload("operating_context", "What context should this work use?"),
             NodeAuthority.HarnessDerived,
             NodeStatus.NeedsConfirmation);
         var edge = builder.AddEdge(
-            dates.Id,
+            window.Id,
             question.Id,
             "supports");
         var workItem = builder.AddWorkItem(
             "ClarifyMissingIntent",
-            "Ask for travel arrival context.",
+            "Ask for missing operating context.",
             dependsOnNodeIds: [question.Id],
             sourceNodeId: question.Id);
 
         builder.AddEvent(
             "FactRecorded",
-            """{"factKind":"trip_dates"}""",
+            """{"factKind":"time_window"}""",
             sourceSubmissionId: "submission_1");
         builder.AddFlowIntent(
             "needs_user_clarification",
             sourceNodeId: question.Id,
-            rationale: "A missing fact blocks projection.");
+            rationale: "A missing fact blocks safe continuation.");
 
         var result = builder.Build();
 
-        Assert.Equal("node_1", dates.Id);
+        Assert.Equal("node_1", window.Id);
         Assert.Equal("node_2", question.Id);
         Assert.Equal("edge_1", edge.Id);
         Assert.Equal("work_1", workItem.Id);
 
         var nodeMutation = Assert.IsType<AddGraphNode>(result.GraphMutations[0]);
-        Assert.Equal(TripDatesPayload.Kind, nodeMutation.Node.Kind);
-        Assert.Equal(TripDatesPayload.SchemaVersion, nodeMutation.Node.SchemaVersion);
+        Assert.Equal(TimeWindowPayload.Kind, nodeMutation.Node.Kind);
+        Assert.Equal(TimeWindowPayload.SchemaVersion, nodeMutation.Node.SchemaVersion);
         Assert.Contains("2026-10-06", nodeMutation.Node.PayloadJson);
 
         Assert.Contains(result.GraphMutations, mutation => mutation is AddGraphEdge);

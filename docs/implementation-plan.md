@@ -1,6 +1,12 @@
 # Implementation Plan
 
-This plan extracts the current capability-gated planning harness into an authorable framework while keeping the existing product loop working.
+This plan extracts the current proof harness into an authorable framework while keeping the existing product loop working.
+
+Terminology note: the source product proves the framework through a planning
+domain, but the framework effect is traceable model-mediated work. Canonical
+terms live in [Definitions](definitions.md). Mentions of travel, booking, and
+itinerary below are migration proof examples or domain-pack examples, not kernel
+concepts.
 
 ## Stage 0: Repository Baseline
 
@@ -70,13 +76,13 @@ Implement:
 Migrate from current harness:
 
 - `OpenQuestion` payload,
-- `TripDates` fact payload,
+- `TimeWindow` fact payload,
 - `Candidate` payload subset,
 - `ContinuityLink` payload.
 
 Definition of done:
 
-- tests can query accepted trip dates without manual JSON parsing,
+- tests can query accepted time windows without manual JSON parsing,
 - tests can create an open question through typed batch helpers,
 - raw graph envelopes still store JSON.
 
@@ -205,7 +211,7 @@ Definition of done:
 
 - candidate selection interaction is generated through frame registry,
 - option-set checkpoint actions remain supplied by context,
-- continuity links can be summarized without raw planning jargon.
+- continuity links can be summarized without raw domain jargon.
 
 ## Stage 7: Frame Flow Router
 
@@ -221,13 +227,13 @@ Implement:
 
 Initial rules:
 
-- `MissingTripDatesBeforeProjectionRule`,
-- `MissingContinuityContextBeforeProjectionRule`,
-- `ConcreteContinuityBeforeProjectionRule`,
-- `ProjectionDecompositionRule`,
-- `BookableRequiresCompleteTermsRule`,
+- `MissingTimeWindowBeforeContinuationRule`,
+- `MissingContinuityContextBeforeCommitmentRule`,
+- `ConcreteContinuityBeforeCommitmentRule`,
+- `ReadModelNeedsAdditionalWorkRule`,
+- `SideEffectRequiresCompleteTermsRule`,
 - `FollowUpResearchTaskRule`,
-- `ReadyForProjectionRule`.
+- `ReadyForReadModelRule`.
 
 Migrate from current harness:
 
@@ -263,9 +269,9 @@ Frame owns:
 
 Frame does not own:
 
-- trip-date guard,
+- time-window guard,
 - continuity guard,
-- projection guard,
+- read-model guard,
 - bookable-preparation guard.
 
 Those belong to frame flow rules.
@@ -276,16 +282,16 @@ Definition of done:
 - flow router handles next-frame/work-item decisions,
 - tests prove guards run after typed model output.
 
-## Stage 9: Projection Materializers
+## Stage 9: Read Model Materializers
 
-Goal: make projection derivation extensible without domain leakage.
+Goal: make derived views extensible without domain leakage.
 
 Implement:
 
-- `IProjectionMaterializer<TPayload>`,
-- `ProjectionMaterializationContext`,
-- `ProjectionBlockDraft`,
-- `ProjectionIssueDraft`.
+- `IReadModelMaterializer<TPayload>`,
+- `ReadModelMaterializationContext`,
+- `ReadModelBlockDraft`,
+- `ReadModelIssueDraft`.
 
 Kernel materializers:
 
@@ -301,14 +307,14 @@ Domain pack materializers:
 
 Migrate:
 
-- continuity projection code,
-- initial itinerary block projection code where generic.
+- continuity read model code,
+- initial itinerary block read model code where it is generic enough to extract.
 
 Definition of done:
 
 - route/travel aliases are not required by kernel,
-- projection refresh uses registered materializers,
-- projection remains read-only.
+- read model refresh uses registered materializers,
+- read models remain read-only.
 
 ## Stage 10: Domain Pack Extraction
 
@@ -335,12 +341,12 @@ Mock booking pack may register:
 - bookable payload types,
 - confirmation frame,
 - mock booking provider,
-- booking projection materializer.
+- booking read model materializer.
 
 Definition of done:
 
 - framework kernel builds without travel demo pack,
-- a non-travel toy domain can run through initial intent -> research -> selection -> projection using the same core machinery.
+- a non-travel toy domain can run through initial intent -> research -> selection -> derived read model using the same core machinery.
 
 ## Stage 11: Validator Decomposition
 
@@ -442,4 +448,3 @@ The framework extraction is succeeding when:
 - domain packs can be enabled or disabled,
 - a second non-travel domain can use the same core loop,
 - tests can assert traces without peeking into giant runtime internals.
-

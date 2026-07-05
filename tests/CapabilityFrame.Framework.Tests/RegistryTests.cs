@@ -54,7 +54,7 @@ public sealed class EchoFrameDefinition : CapabilityFrameDefinition<EchoContext,
         [new ModelToolCapability("EmitEcho")],
         [],
         ProviderAccessPolicy.None,
-        RiskPolicy.LowRiskPlanning);
+        RiskPolicy.LowRiskWork);
     public override OutputContract<EchoOutput> OutputContract { get; } = new(
         ArtifactKind: "EchoOutput",
         AllowedPrimitiveNames: [],
