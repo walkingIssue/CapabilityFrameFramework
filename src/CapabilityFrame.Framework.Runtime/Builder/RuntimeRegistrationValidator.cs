@@ -4,6 +4,7 @@ using CapabilityFrame.Framework.Abstractions.Hooks;
 using CapabilityFrame.Framework.Abstractions.ReadModels;
 using CapabilityFrame.Framework.Abstractions.Tracing;
 using CapabilityFrame.Framework.Runtime.Actors;
+using CapabilityFrame.Framework.Runtime.Interactions;
 
 namespace CapabilityFrame.Framework.Runtime.Builder;
 
@@ -15,7 +16,8 @@ internal static class RuntimeRegistrationValidator
         IReadOnlyList<ITraceHook> traceHooks,
         IReadOnlyList<IRuntimeHook> runtimeHooks,
         IReadOnlyList<IReadModelMaterializer> readModelMaterializers,
-        IReadOnlyList<IFrameActor> actors)
+        IReadOnlyList<IFrameActor> actors,
+        IReadOnlyList<IInteractionSubmissionReducer> submissionReducers)
     {
         RequireUnique(
             frames,
@@ -45,6 +47,10 @@ internal static class RuntimeRegistrationValidator
             actors,
             actor => actor.Id,
             "actor id");
+        RequireUnique(
+            submissionReducers,
+            reducer => reducer.Id,
+            "interaction submission reducer id");
 
         foreach (var frame in frames)
         {

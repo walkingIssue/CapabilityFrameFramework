@@ -16,6 +16,7 @@ using CapabilityFrame.Framework.Core.Frames;
 using CapabilityFrame.Framework.Runtime.Actors;
 using CapabilityFrame.Framework.Runtime.Builder;
 using CapabilityFrame.Framework.Runtime.Execution;
+using CapabilityFrame.Framework.Runtime.Interactions;
 using CapabilityFrame.Framework.Runtime.Stores;
 
 namespace CapabilityFrame.Framework.Runtime;
@@ -29,11 +30,16 @@ public interface ICapabilityFrameRuntime
     IReadOnlyList<IRuntimeHook> RuntimeHooks { get; }
     IReadOnlyList<IReadModelMaterializer> ReadModelMaterializers { get; }
     IReadOnlyList<IFrameActor> Actors { get; }
+    IReadOnlyList<IInteractionSubmissionReducer> InteractionSubmissionReducers { get; }
     ValueTask<FrameworkSession> StartSessionAsync(
         StartSessionRequest request,
         CancellationToken cancellationToken = default);
     ValueTask<RuntimeTurnResult> RunUntilBlockedAsync(
         string sessionId,
+        int maxTurns = 32,
+        CancellationToken cancellationToken = default);
+    ValueTask<RuntimeTurnResult> SubmitInteractionAsync(
+        SubmitInteractionRequest request,
         int maxTurns = 32,
         CancellationToken cancellationToken = default);
     ValueTask<RuntimeSnapshot> ReadSessionAsync(
@@ -50,6 +56,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         IReadOnlyList<IRuntimeHook> runtimeHooks,
         IReadOnlyList<IReadModelMaterializer> readModelMaterializers,
         IReadOnlyList<IFrameActor> actors,
+        IReadOnlyList<IInteractionSubmissionReducer> interactionSubmissionReducers,
         RuntimeDescriptor descriptor)
     {
         Frames = frames;
@@ -58,6 +65,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         RuntimeHooks = runtimeHooks;
         ReadModelMaterializers = readModelMaterializers;
         Actors = actors;
+        InteractionSubmissionReducers = interactionSubmissionReducers;
         Descriptor = descriptor;
     }
 
@@ -70,6 +78,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
     public IReadOnlyList<IRuntimeHook> RuntimeHooks { get; }
     public IReadOnlyList<IReadModelMaterializer> ReadModelMaterializers { get; }
     public IReadOnlyList<IFrameActor> Actors { get; }
+    public IReadOnlyList<IInteractionSubmissionReducer> InteractionSubmissionReducers { get; }
 
     public static ICapabilityFrameBuilder CreateBuilder() => new CapabilityFrameBuilder();
 
@@ -80,6 +89,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         IReadOnlyList<IRuntimeHook> runtimeHooks,
         IReadOnlyList<IReadModelMaterializer> readModelMaterializers,
         IReadOnlyList<IFrameActor> actors,
+        IReadOnlyList<IInteractionSubmissionReducer> interactionSubmissionReducers,
         RuntimeStoreMode storeMode)
     {
         var frameRegistry = new FrameRegistry();
@@ -129,6 +139,11 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
                 .Select(actor => new RuntimeExtensionDescriptor(
                     actor.Id,
                     actor.GetType().FullName ?? actor.GetType().Name))
+                .ToArray(),
+            interactionSubmissionReducers
+                .Select(reducer => new RuntimeExtensionDescriptor(
+                    reducer.Id,
+                    reducer.GetType().FullName ?? reducer.GetType().Name))
                 .ToArray());
 
         return new CapabilityFrameRuntime(
@@ -138,6 +153,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             runtimeHooks.ToArray(),
             readModelMaterializers.ToArray(),
             actors.ToArray(),
+            interactionSubmissionReducers.ToArray(),
             descriptor);
     }
 
@@ -222,6 +238,97 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
     {
         cancellationToken.ThrowIfCancellationRequested();
         return ValueTask.FromResult(_store.Snapshot(sessionId));
+    }
+
+    public async ValueTask<RuntimeTurnResult> SubmitInteractionAsync(
+        SubmitInteractionRequest request,
+        int maxTurns = 32,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var state = _store.GetState(request.SessionId);
+        if (request.Revision != state.Session.Revision)
+        {
+            throw new InvalidOperationException(
+                $"Submission revision {request.Revision} does not match current revision {state.Session.Revision}.");
+        }
+
+        var interactionSpec = state.InteractionSpecs
+            .SingleOrDefault(spec => string.Equals(spec.Id, request.InteractionSpecId, StringComparison.Ordinal))
+            ?? throw new KeyNotFoundException($"Interaction spec '{request.InteractionSpecId}' was not found.");
+        if (interactionSpec.Status != InteractionSpecStatus.Open)
+        {
+            throw new InvalidOperationException($"Interaction spec '{interactionSpec.Id}' is not open.");
+        }
+
+        var frame = state.Frames
+            .Single(existing => string.Equals(existing.Id, interactionSpec.FrameId, StringComparison.Ordinal));
+        var workItem = state.WorkItems
+            .Single(existing => string.Equals(existing.Id, frame.WorkItemId, StringComparison.Ordinal));
+        var submission = new UserSubmission(
+            $"submission_{state.UserSubmissions.Count + 1}",
+            state.Session.Id,
+            interactionSpec.Id,
+            state.Session.Revision,
+            interactionSpec.SpecHash,
+            request.PayloadJson,
+            UserSubmissionStatus.Accepted,
+            [],
+            DateTimeOffset.UtcNow);
+        state.UserSubmissions.Add(submission);
+        ReplaceInteractionSpec(state, interactionSpec with
+        {
+            Status = InteractionSpecStatus.Submitted,
+            ClosedAt = DateTimeOffset.UtcNow
+        });
+
+        var context = new InteractionSubmissionContext(
+            state.Session,
+            frame,
+            workItem,
+            state.Graph,
+            interactionSpec,
+            submission);
+        var reducer = InteractionSubmissionReducers.FirstOrDefault(candidate => candidate.CanReduce(context))
+            ?? throw new InvalidOperationException($"No interaction submission reducer can handle spec '{interactionSpec.Intent}'.");
+        var result = await reducer.ReduceAsync(context, cancellationToken);
+        ApplyReducerResult(state, result, frame, null);
+
+        var closedWorkItem = workItem with
+        {
+            Status = WorkItemStatus.Closed,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            ClosedAt = DateTimeOffset.UtcNow
+        };
+        state.ReplaceWorkItem(closedWorkItem);
+
+        await AppendTraceAsync(
+            state,
+            new TraceRecord(
+                $"trace_{state.Trace.Count + 1}",
+                state.Session.Id,
+                state.Session.Revision,
+                new TraceSubject(TraceSubjectKind.UserSubmission, submission.Id),
+                TraceAction.Submitted,
+                $"User submitted interaction '{interactionSpec.Intent}'.",
+                [new TraceSubject(TraceSubjectKind.InteractionSpec, interactionSpec.Id)],
+                new Dictionary<string, string>
+                {
+                    ["reducerId"] = reducer.Id,
+                    ["interactionIntent"] = interactionSpec.Intent
+                },
+                DateTimeOffset.UtcNow),
+            frame,
+            closedWorkItem,
+            null,
+            interactionSpec,
+            submission,
+            cancellationToken);
+
+        await DispatchFlowAsync(state, frame, closedWorkItem, null, result, cancellationToken);
+        await RefreshReadModelsAsync(state, cancellationToken);
+        return await RunUntilBlockedAsync(request.SessionId, maxTurns, cancellationToken);
     }
 
     private async ValueTask<RuntimeRunStatus> ExecuteOneAsync(
@@ -375,7 +482,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         RuntimeSessionState state,
         CapabilityFrameEnvelope frame,
         WorkItem workItem,
-        ModelArtifact artifact,
+        ModelArtifact? artifact,
         ReducerResult reducerResult,
         CancellationToken cancellationToken)
     {
@@ -433,7 +540,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         RuntimeSessionState state,
         ReducerResult result,
         CapabilityFrameEnvelope frame,
-        ModelArtifact artifact)
+        ModelArtifact? artifact)
     {
         foreach (var mutation in result.GraphMutations)
         {
@@ -485,7 +592,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             var eventDraft = draft with
             {
                 SourceFrameId = draft.SourceFrameId ?? frame.Id,
-                SourceArtifactId = draft.SourceArtifactId ?? artifact.Id
+                SourceArtifactId = draft.SourceArtifactId ?? artifact?.Id
             };
             state.AddEvent(eventDraft);
         }
@@ -589,6 +696,17 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         }
     }
 
+    private static void ReplaceInteractionSpec(
+        RuntimeSessionState state,
+        InteractionSpec interactionSpec)
+    {
+        var index = state.InteractionSpecs.FindIndex(existing => string.Equals(existing.Id, interactionSpec.Id, StringComparison.Ordinal));
+        if (index >= 0)
+        {
+            state.InteractionSpecs[index] = interactionSpec;
+        }
+    }
+
     private static void ReplaceNode(
         RuntimeSessionState state,
         GraphNode node)
@@ -608,7 +726,8 @@ public sealed record RuntimeDescriptor(
     IReadOnlyList<RuntimeExtensionDescriptor> TraceHooks,
     IReadOnlyList<RuntimeHookDescriptor> RuntimeHooks,
     IReadOnlyList<RuntimeExtensionDescriptor> ReadModelMaterializers,
-    IReadOnlyList<RuntimeExtensionDescriptor> Actors);
+    IReadOnlyList<RuntimeExtensionDescriptor> Actors,
+    IReadOnlyList<RuntimeExtensionDescriptor> InteractionSubmissionReducers);
 
 public sealed record FrameRegistrationDescriptor(
     string FrameId,

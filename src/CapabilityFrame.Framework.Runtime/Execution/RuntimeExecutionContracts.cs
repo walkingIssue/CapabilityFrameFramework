@@ -40,6 +40,7 @@ public sealed record RuntimeSnapshot(
     IReadOnlyList<CapabilityFrameEnvelope> Frames,
     IReadOnlyList<ModelArtifact> Artifacts,
     IReadOnlyList<InteractionSpec> InteractionSpecs,
+    IReadOnlyList<UserSubmission> UserSubmissions,
     IReadOnlyList<StateEvent> StateEvents,
     IReadOnlyList<TraceRecord> Trace,
     IReadOnlyList<ReadModelPatch> ReadModelPatches);

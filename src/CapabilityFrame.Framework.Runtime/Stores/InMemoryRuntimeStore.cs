@@ -77,6 +77,7 @@ internal sealed class RuntimeSessionState
     public List<CapabilityFrameEnvelope> Frames { get; } = [];
     public List<ModelArtifact> Artifacts { get; } = [];
     public List<InteractionSpec> InteractionSpecs { get; } = [];
+    public List<UserSubmission> UserSubmissions { get; } = [];
     public List<StateEvent> StateEvents { get; } = [];
     public List<TraceRecord> Trace { get; } = [];
     public List<ReadModelPatch> ReadModelPatches { get; } = [];
@@ -142,6 +143,7 @@ internal sealed class RuntimeSessionState
             Frames.ToArray(),
             Artifacts.ToArray(),
             InteractionSpecs.ToArray(),
+            UserSubmissions.ToArray(),
             StateEvents.ToArray(),
             Trace.ToArray(),
             ReadModelPatches.ToArray());
