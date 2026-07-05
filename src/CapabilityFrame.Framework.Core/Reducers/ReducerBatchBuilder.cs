@@ -1,5 +1,6 @@
 using CapabilityFrame.Framework.Abstractions.Events;
 using CapabilityFrame.Framework.Abstractions.Graph;
+using CapabilityFrame.Framework.Abstractions.Interactions;
 using CapabilityFrame.Framework.Abstractions.Reducers;
 using CapabilityFrame.Framework.Abstractions.WorkItems;
 using CapabilityFrame.Framework.Core.Ids;
@@ -15,6 +16,7 @@ public sealed class ReducerBatchBuilder
     private readonly IGraphPayloadJson _json;
     private readonly List<StateEventDraft> _events = [];
     private readonly List<GraphMutation> _graphMutations = [];
+    private readonly List<InteractionSpecDraft> _interactionSpecs = [];
     private readonly List<WorkItemMutation> _workItemMutations = [];
     private readonly List<FrameFlowIntent> _flowIntents = [];
 
@@ -34,6 +36,7 @@ public sealed class ReducerBatchBuilder
 
     public IReadOnlyList<StateEventDraft> Events => _events;
     public IReadOnlyList<GraphMutation> GraphMutations => _graphMutations;
+    public IReadOnlyList<InteractionSpecDraft> InteractionSpecs => _interactionSpecs;
     public IReadOnlyList<WorkItemMutation> WorkItemMutations => _workItemMutations;
     public IReadOnlyList<FrameFlowIntent> FlowIntents => _flowIntents;
 
@@ -157,6 +160,27 @@ public sealed class ReducerBatchBuilder
             evidenceRecordIds ?? []));
     }
 
+    public void AddInteractionSpec(
+        string intent,
+        IReadOnlyList<InteractionComponent> components,
+        string submissionSchemaJson = "{}")
+    {
+        if (string.IsNullOrWhiteSpace(intent))
+        {
+            throw new ArgumentException("Interaction intent is required.", nameof(intent));
+        }
+
+        if (components.Count == 0)
+        {
+            throw new ArgumentException("At least one interaction component is required.", nameof(components));
+        }
+
+        _interactionSpecs.Add(new InteractionSpecDraft(
+            intent,
+            components,
+            submissionSchemaJson));
+    }
+
     public void AddFlowIntent(
         string intent,
         string? sourceNodeId = null,
@@ -180,8 +204,8 @@ public sealed class ReducerBatchBuilder
         return new ReducerResult(
             _events.ToArray(),
             _graphMutations.ToArray(),
+            _interactionSpecs.ToArray(),
             _workItemMutations.ToArray(),
             _flowIntents.ToArray());
     }
 }
-

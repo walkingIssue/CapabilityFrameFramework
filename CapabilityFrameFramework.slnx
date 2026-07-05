@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/CapabilityFrame.Framework.Abstractions/CapabilityFrame.Framework.Abstractions.csproj" />
     <Project Path="src/CapabilityFrame.Framework.Core/CapabilityFrame.Framework.Core.csproj" />
+    <Project Path="src/CapabilityFrame.Framework.StandardFrames/CapabilityFrame.Framework.StandardFrames.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/CapabilityFrame.Framework.Tests/CapabilityFrame.Framework.Tests.csproj" />

@@ -51,10 +51,15 @@ src/
     Typed graph reader, payload registry, frame registry,
     flow registry, reducer batch builder, JSON payload helpers.
 
+  CapabilityFrame.Framework.StandardFrames/
+    Optional framework-supplied frame definitions and payloads.
+    The first implemented frame is ClarifyMissingIntent.
+
 tests/
   CapabilityFrame.Framework.Tests/
     Contract and helper tests proving typed payload registration,
-    typed graph reads, reducer batch writes, and registry behavior.
+    typed graph reads, reducer batch writes, registry behavior,
+    and the ClarifyMissingIntent standard frame.
 ```
 
 Run:

@@ -1,5 +1,6 @@
 using CapabilityFrame.Framework.Abstractions.Events;
 using CapabilityFrame.Framework.Abstractions.Graph;
+using CapabilityFrame.Framework.Abstractions.Interactions;
 using CapabilityFrame.Framework.Abstractions.WorkItems;
 
 namespace CapabilityFrame.Framework.Abstractions.Reducers;
@@ -7,10 +8,11 @@ namespace CapabilityFrame.Framework.Abstractions.Reducers;
 public sealed record ReducerResult(
     IReadOnlyList<StateEventDraft> Events,
     IReadOnlyList<GraphMutation> GraphMutations,
+    IReadOnlyList<InteractionSpecDraft> InteractionSpecs,
     IReadOnlyList<WorkItemMutation> WorkItemMutations,
     IReadOnlyList<FrameFlowIntent> FlowIntents)
 {
-    public static ReducerResult Empty { get; } = new([], [], [], []);
+    public static ReducerResult Empty { get; } = new([], [], [], [], []);
 }
 
 public abstract record GraphMutation;
@@ -32,4 +34,3 @@ public sealed record FrameFlowIntent(
     string? SourceNodeId,
     string? Rationale,
     IReadOnlyDictionary<string, string> Properties);
-

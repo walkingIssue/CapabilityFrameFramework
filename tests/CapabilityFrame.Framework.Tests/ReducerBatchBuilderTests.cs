@@ -22,7 +22,7 @@ public sealed class ReducerBatchBuilderTests
             NodeStatus.Accepted,
             sourceSubmissionIds: ["submission_1"]);
         var question = builder.AddNode(
-            new OpenQuestionPayload("travel_arrival_context", "Where are you starting from?"),
+            new TestOpenQuestionPayload("travel_arrival_context", "Where are you starting from?"),
             NodeAuthority.HarnessDerived,
             NodeStatus.NeedsConfirmation);
         var edge = builder.AddEdge(
@@ -68,9 +68,8 @@ public sealed class ReducerBatchBuilderTests
     }
 }
 
-public sealed record OpenQuestionPayload(string QuestionKind, string Prompt) : IGraphPayload
+public sealed record TestOpenQuestionPayload(string QuestionKind, string Prompt) : IGraphPayload
 {
     public static string Kind => "open_question";
     public static string SchemaVersion => "v1";
 }
-

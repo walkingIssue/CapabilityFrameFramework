@@ -1,3 +1,5 @@
+using CapabilityFrame.Framework.Abstractions.Frames;
+
 namespace CapabilityFrame.Framework.Abstractions.Interactions;
 
 public sealed record InteractionSpec(
@@ -18,6 +20,25 @@ public sealed record InteractionComponent(
     string PrimitiveName,
     string ParamsJson,
     PresentationTokens? Presentation);
+
+public sealed record InteractionSpecDraft(
+    string Intent,
+    IReadOnlyList<InteractionComponent> Components,
+    string SubmissionSchemaJson);
+
+public sealed record InteractionSpecOutput(
+    string Intent,
+    IReadOnlyList<InteractionComponentOutput> Components)
+    : IFrameOutput
+{
+    public static string ContractVersion => "interaction-spec.v1";
+}
+
+public sealed record InteractionComponentOutput(
+    string Id,
+    string PrimitiveName,
+    string ParamsJson,
+    PresentationTokens? Presentation = null);
 
 public sealed record PresentationTokens(
     string? Variant,
@@ -54,4 +75,3 @@ public enum UserSubmissionStatus
     Accepted,
     Rejected
 }
-

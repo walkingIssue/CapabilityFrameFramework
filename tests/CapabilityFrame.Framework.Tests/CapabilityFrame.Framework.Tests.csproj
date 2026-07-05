@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\CapabilityFrame.Framework.Abstractions\CapabilityFrame.Framework.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\CapabilityFrame.Framework.Core\CapabilityFrame.Framework.Core.csproj" />
+    <ProjectReference Include="..\..\src\CapabilityFrame.Framework.StandardFrames\CapabilityFrame.Framework.StandardFrames.csproj" />
   </ItemGroup>
 
 </Project>
