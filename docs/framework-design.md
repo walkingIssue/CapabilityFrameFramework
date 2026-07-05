@@ -85,6 +85,20 @@ The runtime should provide:
 - No product-domain-specific framework kernel types.
 - No attempt to make every existing node strongly typed immediately.
 
+## Implementation Checkpoint
+
+The current framework implementation has moved past pure composition. It now
+has an in-memory runtime loop that can start sessions, execute serial work
+items through registered frame definitions and actors, persist artifacts, apply
+reducer batches, dispatch flow rules, emit trace records, refresh read models,
+stop for stored interaction specs, accept durable user submissions, reduce
+those submissions, and resume execution.
+
+This is still not the production-complete kernel. The important missing pieces
+are real model-provider actor bindings, decomposed output and primitive
+validators, validated runtime hook directive application, persistence stores
+beyond memory, and richer reader/query APIs.
+
 ## Layered Architecture
 
 ```text

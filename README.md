@@ -43,7 +43,7 @@ Start here:
 
 ## Current Implementation
 
-The first milestone is in place:
+The framework now has a working in-memory execution slice:
 
 ```text
 src/
@@ -57,7 +57,10 @@ src/
 
   CapabilityFrame.Framework.Runtime/
     DI-friendly builder, frozen runtime descriptor, module registration,
-    hook/materializer registration, and build-time validation.
+    actor registration, hook/materializer registration, build-time validation,
+    in-memory session state, serial work-item execution, flow dispatch,
+    trace emission, read-model refresh, stored interaction specs, durable
+    user submissions, and interaction-submission reducers.
 
   CapabilityFrame.Framework.StandardFrames/
     Optional framework-supplied frame definitions and payloads.
@@ -67,8 +70,18 @@ tests/
   CapabilityFrame.Framework.Tests/
     Contract and helper tests proving typed payload registration,
     typed graph reads, reducer batch writes, registry behavior,
-    runtime builder/DI behavior, and the ClarifyMissingIntent standard frame.
+    runtime builder/DI behavior, frame execution, interaction submission
+    resume behavior, and the ClarifyMissingIntent standard frame.
 ```
+
+Still pending before the framework should be treated as production-ready:
+
+- real model-provider actor bindings,
+- decomposed output and primitive validators,
+- validated runtime hook directive handling,
+- persistence stores beyond in-memory,
+- richer trace/read/query APIs,
+- package-quality testing helpers.
 
 Run:
 

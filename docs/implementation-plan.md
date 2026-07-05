@@ -8,6 +8,36 @@ terms live in [Definitions](definitions.md). Mentions of travel, booking, and
 itinerary below are migration proof examples or domain-pack examples, not kernel
 concepts.
 
+## Current Status
+
+Implemented:
+
+- repository baseline and docs,
+- abstraction/core/runtime projects,
+- typed graph payload helpers,
+- `ClarifyMissingIntentFrame` as the first standard frame,
+- typed output contract envelopes,
+- builder, module, and DI composition,
+- in-memory runtime store,
+- serial frame execution loop,
+- scripted actor test support,
+- reducer-batch application,
+- flow-rule dispatch,
+- trace emission,
+- read-model refresh,
+- stored interaction specs,
+- durable user submissions,
+- interaction submission reducers,
+- runtime resume after user submission.
+
+Next pressure points:
+
+- real model-provider actor binding,
+- output and primitive validator decomposition,
+- hook directive application,
+- persistence store interfaces,
+- richer query/read APIs.
+
 ## Stage 0: Repository Baseline
 
 Goal: create an isolated framework workspace.
@@ -158,7 +188,7 @@ Definition of done:
 ## Stage 4.5: Runtime Builder And Composition Slice
 
 Goal: prove the framework can be configured like a normal .NET library before
-the full turn loop is implemented.
+runtime execution semantics are layered on top.
 
 Implemented:
 
@@ -191,6 +221,69 @@ Definition of done:
 - smoke tests pass,
 - the runtime descriptor exposes frozen registrations,
 - no product-domain code is required to compose a runtime.
+
+Status: complete.
+
+## Stage 4.6: In-Memory Runtime Execution Loop
+
+Goal: prove the framework can execute frame-authored work without product-domain
+switches.
+
+Implemented:
+
+- `StartSessionAsync(...)`,
+- `RunUntilBlockedAsync(...)`,
+- serial agenda selection over open work items,
+- frame envelope creation,
+- actor dispatch through `IFrameActor`,
+- typed frame invocation,
+- raw/normalized artifact persistence,
+- reducer-batch application,
+- frame flow dispatch,
+- trace emission,
+- read-model refresh,
+- run statuses for no open work, waiting for user, unhandled work, and max turns.
+
+Definition of done:
+
+- a scripted actor can execute a non-travel frame,
+- reducer output mutates graph through batches,
+- flow rules can open follow-up work,
+- traces are emitted for executed work,
+- read models refresh from registered materializers.
+
+Status: complete for in-memory runtime. Production model actors and persistence
+stores are still pending.
+
+## Stage 4.7: Interaction Submission Runtime
+
+Goal: prove user interaction is part of the framework loop, not application-side
+glue code.
+
+Implemented:
+
+- `SubmitInteractionRequest`,
+- `InteractionSubmissionContext`,
+- `IInteractionSubmissionReducer`,
+- interaction submission reducer registration,
+- durable `UserSubmission` storage,
+- interaction spec closure on accepted submission,
+- submission reducer batch application,
+- flow dispatch after submission,
+- trace emission for submitted interactions,
+- read-model refresh after submission,
+- runtime resume after accepted user input.
+
+Definition of done:
+
+- an interaction-producing frame can stop the runtime in `WaitingForUser`,
+- a stored interaction spec can be submitted by id and revision,
+- the submission is reduced into graph state by harness-owned code,
+- the original work item closes,
+- the runtime resumes and reaches the next blocked state.
+
+Status: complete for happy-path accepted submissions. Stale-submission,
+primitive-specific parsing, and richer validation belong to Stage 11.
 
 ## Stage 5: ResearchCandidateSet Frame
 
@@ -436,21 +529,22 @@ Acceptance criteria before starting:
 - at least one domain pack exists,
 - typed graph helpers are in normal use.
 
-## Recommended First Coding Milestone
+## Recommended Next Coding Milestone
 
-The first real coding milestone should be:
+The next coding milestone should be:
 
 ```text
-Typed graph helpers + ClarifyMissingIntentFrame
+Real model actor adapter + typed validator decomposition
 ```
 
 Reason:
 
-- it is small,
-- it is representative,
-- it touches context building, prompt output, interaction spec validation, and user submission reduction,
-- it already exposed a real bug in the current runtime,
-- it proves whether frame authoring can reduce runtime complexity.
+- the runtime loop is now real enough to host provider-backed actors,
+- the framework server currently proves control flow but not live model behavior,
+- validator decomposition is the guardrail that keeps real model output from
+  breaking the kernel,
+- both slices are domain-neutral and immediately useful to travel and coding
+  proof applications.
 
 ## Risks
 

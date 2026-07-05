@@ -24,6 +24,18 @@ var runtime = CapabilityFrameRuntime
 The builder owns composition. The built runtime owns orchestration. Stores own
 session state.
 
+The current runtime supports a serial in-memory loop:
+
+- `StartSessionAsync(...)` creates a durable session snapshot,
+- `RunUntilBlockedAsync(...)` executes open work items until completion,
+  user interaction, an unhandled work item, or a max-turn guard,
+- `SubmitInteractionAsync(...)` stores a user submission, reduces it through a
+  registered submission reducer, dispatches flow rules, refreshes read models,
+  and resumes execution.
+
+This proves the kernel loop without baking in a product domain. Production
+storage and real model-provider actors are still outside the current slice.
+
 ## Dependency Injection
 
 .NET applications should be able to configure the framework through
@@ -85,9 +97,11 @@ Hook observes snapshot
 -> reducers/flow apply accepted changes
 ```
 
-This gives deterministic product code a controlled way to augment context,
-block work, request user clarification, replace a prompt draft, stop a path, or
-emit presentation state without violating the framework authority boundary.
+The contract already names directive kinds such as adding work, blocking work,
+requesting user clarification, replacing a prompt draft, and stopping a path.
+The current runtime safely dispatches hook phases and accepts read-model
+patches. Validated directive application is still pending, so application code
+must not assume those directives affect canonical state yet.
 
 ## Read Model Materializers
 
@@ -106,6 +120,10 @@ Examples:
 
 The read model can be domain-specific. The materializer contract remains
 generic.
+
+The current runtime refreshes registered materializers after execution and
+after accepted interaction submissions. Materializers remain read-only: they
+derive views from session, graph, open work items, and trace.
 
 ## Multi-Actor Orchestration
 
@@ -133,20 +151,39 @@ The current runtime slice implements:
 - `ICapabilityFrameBuilder.Build()`,
 - in-memory store mode selection,
 - frame registration,
+- actor registration,
 - flow rule registration,
 - trace hook registration,
 - runtime hook registration,
 - read model materializer registration,
+- interaction submission reducer registration,
 - module registration,
 - DI integration through `AddCapabilityFrameRuntime`,
-- build-time validation for duplicate ids and missing store configuration.
+- build-time validation for duplicate ids and missing store configuration,
+- session creation,
+- serial frame execution,
+- artifact persistence,
+- reducer-batch application,
+- stored interaction specs,
+- durable user submissions,
+- submission-to-state reduction,
+- flow-rule dispatch,
+- trace emission,
+- read-model refresh.
 
-The slice intentionally does not yet implement the full turn loop. Its purpose
-is to prove the public composition surface before execution semantics are added.
+The slice intentionally keeps persistence in memory and uses pluggable
+`IFrameActor` implementations. It does not yet include a production
+model-provider actor, decomposed validators, or full hook directive handling.
 
 ## Smoke Test
 
-The best smoke test for this slice is a non-travel echo domain:
+The best smoke tests for this slice are:
+
+1. a non-travel echo composition test,
+2. a frame execution test using a scripted actor,
+3. an interaction submission test proving user input can resume the runtime.
+
+The composition smoke still looks like:
 
 ```text
 EchoFrameDefinition
@@ -158,5 +195,5 @@ EchoFrameDefinition
 -> resolve runtime from DI
 ```
 
-This proves the runtime can host arbitrary capability work without travel or
-planning assumptions.
+Together these prove the runtime can host arbitrary capability work without
+travel or planning assumptions.
