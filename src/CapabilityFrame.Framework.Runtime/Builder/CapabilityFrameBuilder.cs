@@ -3,6 +3,8 @@ using CapabilityFrame.Framework.Abstractions.Frames;
 using CapabilityFrame.Framework.Abstractions.Hooks;
 using CapabilityFrame.Framework.Abstractions.ReadModels;
 using CapabilityFrame.Framework.Abstractions.Tracing;
+using CapabilityFrame.Framework.Abstractions.Validation;
+using CapabilityFrame.Framework.Core.Validation;
 using CapabilityFrame.Framework.Runtime;
 using CapabilityFrame.Framework.Runtime.Actors;
 using CapabilityFrame.Framework.Runtime.Interactions;
@@ -31,6 +33,9 @@ public interface ICapabilityFrameBuilder
     ICapabilityFrameBuilder AddActor<TActor>()
         where TActor : class, IFrameActor;
     ICapabilityFrameBuilder AddActor(IFrameActor actor);
+    ICapabilityFrameBuilder AddOutputValidator<TValidator>()
+        where TValidator : class, IOutputValidator;
+    ICapabilityFrameBuilder AddOutputValidator(IOutputValidator validator);
     ICapabilityFrameBuilder AddInteractionSubmissionReducer<TReducer>()
         where TReducer : class, IInteractionSubmissionReducer;
     ICapabilityFrameBuilder AddInteractionSubmissionReducer(IInteractionSubmissionReducer reducer);
@@ -51,6 +56,10 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
     private readonly List<Func<IServiceProvider?, IRuntimeHook>> _runtimeHookFactories = [];
     private readonly List<Func<IServiceProvider?, IReadModelMaterializer>> _readModelFactories = [];
     private readonly List<Func<IServiceProvider?, IFrameActor>> _actorFactories = [];
+    private readonly List<Func<IServiceProvider?, IOutputValidator>> _outputValidatorFactories =
+    [
+        _ => new InteractionSpecOutputValidator()
+    ];
     private readonly List<Func<IServiceProvider?, IInteractionSubmissionReducer>> _submissionReducerFactories = [];
     private bool _storesConfigured;
 
@@ -144,6 +153,20 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
         return this;
     }
 
+    public ICapabilityFrameBuilder AddOutputValidator<TValidator>()
+        where TValidator : class, IOutputValidator
+    {
+        _outputValidatorFactories.Add(serviceProvider => CreateInstance<TValidator>(serviceProvider));
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddOutputValidator(IOutputValidator validator)
+    {
+        ArgumentNullException.ThrowIfNull(validator);
+        _outputValidatorFactories.Add(_ => validator);
+        return this;
+    }
+
     public ICapabilityFrameBuilder AddInteractionSubmissionReducer<TReducer>()
         where TReducer : class, IInteractionSubmissionReducer
     {
@@ -179,9 +202,10 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
         var runtimeHooks = _runtimeHookFactories.Select(factory => factory(serviceProvider)).ToArray();
         var readModelMaterializers = _readModelFactories.Select(factory => factory(serviceProvider)).ToArray();
         var actors = _actorFactories.Select(factory => factory(serviceProvider)).ToArray();
+        var outputValidators = _outputValidatorFactories.Select(factory => factory(serviceProvider)).ToArray();
         var submissionReducers = _submissionReducerFactories.Select(factory => factory(serviceProvider)).ToArray();
 
-        RuntimeRegistrationValidator.Validate(frames, flowRules, traceHooks, runtimeHooks, readModelMaterializers, actors, submissionReducers);
+        RuntimeRegistrationValidator.Validate(frames, flowRules, traceHooks, runtimeHooks, readModelMaterializers, actors, outputValidators, submissionReducers);
 
         return CapabilityFrameRuntime.FromRegistrations(
             frames,
@@ -190,6 +214,7 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
             runtimeHooks,
             readModelMaterializers,
             actors,
+            outputValidators,
             submissionReducers,
             RuntimeStoreMode.InMemory);
     }

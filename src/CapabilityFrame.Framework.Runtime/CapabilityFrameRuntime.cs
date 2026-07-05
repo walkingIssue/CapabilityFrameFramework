@@ -10,6 +10,7 @@ using CapabilityFrame.Framework.Abstractions.ReadModels;
 using CapabilityFrame.Framework.Abstractions.Reducers;
 using CapabilityFrame.Framework.Abstractions.Sessions;
 using CapabilityFrame.Framework.Abstractions.Tracing;
+using CapabilityFrame.Framework.Abstractions.Validation;
 using CapabilityFrame.Framework.Abstractions.WorkItems;
 using CapabilityFrame.Framework.Core.Flow;
 using CapabilityFrame.Framework.Core.Frames;
@@ -30,6 +31,7 @@ public interface ICapabilityFrameRuntime
     IReadOnlyList<IRuntimeHook> RuntimeHooks { get; }
     IReadOnlyList<IReadModelMaterializer> ReadModelMaterializers { get; }
     IReadOnlyList<IFrameActor> Actors { get; }
+    IReadOnlyList<IOutputValidator> OutputValidators { get; }
     IReadOnlyList<IInteractionSubmissionReducer> InteractionSubmissionReducers { get; }
     ValueTask<FrameworkSession> StartSessionAsync(
         StartSessionRequest request,
@@ -56,6 +58,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         IReadOnlyList<IRuntimeHook> runtimeHooks,
         IReadOnlyList<IReadModelMaterializer> readModelMaterializers,
         IReadOnlyList<IFrameActor> actors,
+        IReadOnlyList<IOutputValidator> outputValidators,
         IReadOnlyList<IInteractionSubmissionReducer> interactionSubmissionReducers,
         RuntimeDescriptor descriptor)
     {
@@ -65,6 +68,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         RuntimeHooks = runtimeHooks;
         ReadModelMaterializers = readModelMaterializers;
         Actors = actors;
+        OutputValidators = outputValidators;
         InteractionSubmissionReducers = interactionSubmissionReducers;
         Descriptor = descriptor;
     }
@@ -78,6 +82,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
     public IReadOnlyList<IRuntimeHook> RuntimeHooks { get; }
     public IReadOnlyList<IReadModelMaterializer> ReadModelMaterializers { get; }
     public IReadOnlyList<IFrameActor> Actors { get; }
+    public IReadOnlyList<IOutputValidator> OutputValidators { get; }
     public IReadOnlyList<IInteractionSubmissionReducer> InteractionSubmissionReducers { get; }
 
     public static ICapabilityFrameBuilder CreateBuilder() => new CapabilityFrameBuilder();
@@ -89,6 +94,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         IReadOnlyList<IRuntimeHook> runtimeHooks,
         IReadOnlyList<IReadModelMaterializer> readModelMaterializers,
         IReadOnlyList<IFrameActor> actors,
+        IReadOnlyList<IOutputValidator> outputValidators,
         IReadOnlyList<IInteractionSubmissionReducer> interactionSubmissionReducers,
         RuntimeStoreMode storeMode)
     {
@@ -140,6 +146,11 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
                     actor.Id,
                     actor.GetType().FullName ?? actor.GetType().Name))
                 .ToArray(),
+            outputValidators
+                .Select(validator => new RuntimeExtensionDescriptor(
+                    validator.Id,
+                    validator.GetType().FullName ?? validator.GetType().Name))
+                .ToArray(),
             interactionSubmissionReducers
                 .Select(reducer => new RuntimeExtensionDescriptor(
                     reducer.Id,
@@ -153,6 +164,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             runtimeHooks.ToArray(),
             readModelMaterializers.ToArray(),
             actors.ToArray(),
+            outputValidators.ToArray(),
             interactionSubmissionReducers.ToArray(),
             descriptor);
     }
@@ -220,6 +232,16 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
                     sessionId,
                     turns - 1,
                     $"No actor can handle work item '{workItem.Kind}'.",
+                    state.Snapshot());
+            }
+
+            if (executed == RuntimeRunStatus.ArtifactRejected)
+            {
+                return new RuntimeTurnResult(
+                    RuntimeRunStatus.ArtifactRejected,
+                    sessionId,
+                    turns,
+                    $"Actor output for work item '{workItem.Kind}' failed output validation.",
                     state.Snapshot());
             }
         }
@@ -403,6 +425,29 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         }
 
         var normalizedJson = JsonSerializer.Serialize(actorResult.Output, definition.OutputType);
+        var validation = await ValidateOutputAsync(
+            state,
+            frame,
+            activeWorkItem,
+            actorResult.Output,
+            actorResult.RawJson ?? normalizedJson,
+            normalizedJson,
+            cancellationToken);
+        if (!validation.IsValid)
+        {
+            await RejectArtifactAsync(
+                state,
+                frame,
+                activeWorkItem,
+                definition,
+                actor,
+                actorResult,
+                normalizedJson,
+                validation,
+                cancellationToken);
+            return RuntimeRunStatus.ArtifactRejected;
+        }
+
         var artifact = new ModelArtifact(
             $"artifact_{state.Artifacts.Count + 1}",
             state.Session.Id,
@@ -476,6 +521,119 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         return reducerResult.InteractionSpecs.Count > 0
             ? RuntimeRunStatus.WaitingForUser
             : RuntimeRunStatus.NoOpenWork;
+    }
+
+    private async ValueTask<OutputValidationResult> ValidateOutputAsync(
+        RuntimeSessionState state,
+        CapabilityFrameEnvelope frame,
+        WorkItem workItem,
+        object output,
+        string rawJson,
+        string normalizedJson,
+        CancellationToken cancellationToken)
+    {
+        var applicableValidators = OutputValidators
+            .Where(validator => validator.OutputType.IsAssignableFrom(output.GetType()))
+            .ToArray();
+        if (applicableValidators.Length == 0)
+        {
+            return OutputValidationResult.Valid;
+        }
+
+        var issues = new List<OutputValidationIssue>();
+        var context = new OutputValidationContext(
+            state.Session,
+            frame,
+            workItem,
+            state.Graph,
+            frame.OutputContract,
+            output,
+            rawJson,
+            normalizedJson);
+        foreach (var validator in applicableValidators)
+        {
+            var result = await validator.ValidateAsync(context, cancellationToken);
+            issues.AddRange(result.Issues);
+        }
+
+        return issues.Count == 0
+            ? OutputValidationResult.Valid
+            : new OutputValidationResult(issues);
+    }
+
+    private async ValueTask RejectArtifactAsync(
+        RuntimeSessionState state,
+        CapabilityFrameEnvelope frame,
+        WorkItem activeWorkItem,
+        ICapabilityFrameDefinition definition,
+        IFrameActor actor,
+        FrameActorResult actorResult,
+        string normalizedJson,
+        OutputValidationResult validation,
+        CancellationToken cancellationToken)
+    {
+        var errors = validation.Issues
+            .Where(issue => issue.Severity == OutputValidationSeverity.Error)
+            .Select(FormatValidationIssue)
+            .ToArray();
+        var artifact = new ModelArtifact(
+            $"artifact_{state.Artifacts.Count + 1}",
+            state.Session.Id,
+            frame.Id,
+            definition.Actor,
+            definition.UntypedOutputContract.ArtifactKind,
+            actorResult.RawJson ?? normalizedJson,
+            normalizedJson,
+            ArtifactValidationStatus.Rejected,
+            errors,
+            DateTimeOffset.UtcNow);
+        state.Artifacts.Add(artifact);
+
+        var rejectedFrame = frame with
+        {
+            Status = FrameStatus.Rejected,
+            ClosedAt = DateTimeOffset.UtcNow
+        };
+        ReplaceFrame(state, rejectedFrame);
+        var blockedWorkItem = activeWorkItem with
+        {
+            Status = WorkItemStatus.Blocked,
+            UpdatedAt = DateTimeOffset.UtcNow
+        };
+        state.ReplaceWorkItem(blockedWorkItem);
+
+        await AppendTraceAsync(
+            state,
+            new TraceRecord(
+                $"trace_{state.Trace.Count + 1}",
+                state.Session.Id,
+                state.Session.Revision,
+                new TraceSubject(TraceSubjectKind.ModelArtifact, artifact.Id),
+                TraceAction.Rejected,
+                $"{definition.Id} output failed validation.",
+                [new TraceSubject(TraceSubjectKind.CapabilityFrame, frame.Id)],
+                MergeTraceAttributes(actorResult.TraceAttributes, new Dictionary<string, string>
+                {
+                    ["actor"] = definition.Actor.ToString(),
+                    ["actorId"] = actor.Id,
+                    ["workItemKind"] = activeWorkItem.Kind,
+                    ["validationErrorCount"] = errors.Length.ToString()
+                }),
+                DateTimeOffset.UtcNow),
+            rejectedFrame,
+            blockedWorkItem,
+            artifact,
+            null,
+            null,
+            cancellationToken);
+        await RefreshReadModelsAsync(state, cancellationToken);
+    }
+
+    private static string FormatValidationIssue(OutputValidationIssue issue)
+    {
+        return string.IsNullOrWhiteSpace(issue.Path)
+            ? $"{issue.Code}: {issue.Message}"
+            : $"{issue.Code} at {issue.Path}: {issue.Message}";
     }
 
     private async ValueTask DispatchFlowAsync(
@@ -727,6 +885,7 @@ public sealed record RuntimeDescriptor(
     IReadOnlyList<RuntimeHookDescriptor> RuntimeHooks,
     IReadOnlyList<RuntimeExtensionDescriptor> ReadModelMaterializers,
     IReadOnlyList<RuntimeExtensionDescriptor> Actors,
+    IReadOnlyList<RuntimeExtensionDescriptor> OutputValidators,
     IReadOnlyList<RuntimeExtensionDescriptor> InteractionSubmissionReducers);
 
 public sealed record FrameRegistrationDescriptor(

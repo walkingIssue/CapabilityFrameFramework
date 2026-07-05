@@ -35,6 +35,7 @@ public sealed class RuntimeBuilderTests
         Assert.Equal("smoke_runtime", Assert.Single(runtime.Descriptor.RuntimeHooks).Id);
         Assert.Equal("smoke_work_view", Assert.Single(runtime.Descriptor.ReadModelMaterializers).Id);
         Assert.Equal("scripted_actor", Assert.Single(runtime.Descriptor.Actors).Id);
+        Assert.Equal("interaction_spec_output", Assert.Single(runtime.Descriptor.OutputValidators).Id);
         Assert.IsType<EchoFrameDefinition>(runtime.Frames.Resolve("EchoWork"));
     }
 
@@ -60,6 +61,7 @@ public sealed class RuntimeBuilderTests
         Assert.Equal("EchoWork", Assert.Single(runtime.Descriptor.Frames).WorkItemKind);
         Assert.Equal("smoke_work_view", Assert.Single(runtime.ReadModelMaterializers).Id);
         Assert.Equal("scripted_actor", Assert.Single(runtime.Actors).Id);
+        Assert.Equal("interaction_spec_output", Assert.Single(runtime.OutputValidators).Id);
     }
 
     [Fact]

@@ -30,6 +30,7 @@ public enum RuntimeRunStatus
     WaitingForUser,
     BlockedNoFrame,
     BlockedNoActor,
+    ArtifactRejected,
     MaxTurnsReached
 }
 

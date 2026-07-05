@@ -89,14 +89,15 @@ The runtime should provide:
 
 The current framework implementation has moved past pure composition. It now
 has an in-memory runtime loop that can start sessions, execute serial work
-items through registered frame definitions and actors, persist artifacts, apply
-reducer batches, dispatch flow rules, emit trace records, refresh read models,
-stop for stored interaction specs, accept durable user submissions, reduce
-those submissions, and resume execution.
+items through registered frame definitions and actors, dispatch provider-backed
+model frames through `IModelClient`, validate outputs before reduction, persist
+artifacts, apply reducer batches, dispatch flow rules, emit trace records,
+refresh read models, stop for stored interaction specs, accept durable user
+submissions, reduce those submissions, and resume execution.
 
 This is still not the production-complete kernel. The important missing pieces
-are real model-provider actor bindings, decomposed output and primitive
-validators, validated runtime hook directive application, persistence stores
+are concrete provider clients, primitive and submission validator
+decomposition, validated runtime hook directive application, persistence stores
 beyond memory, and richer reader/query APIs.
 
 ## Layered Architecture

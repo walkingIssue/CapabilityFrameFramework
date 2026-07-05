@@ -34,7 +34,7 @@ The current runtime supports a serial in-memory loop:
   and resumes execution.
 
 This proves the kernel loop without baking in a product domain. Production
-storage and real model-provider actors are still outside the current slice.
+storage and concrete provider clients are still outside the current slice.
 
 ## Dependency Injection
 
@@ -103,6 +103,50 @@ The current runtime safely dispatches hook phases and accepts read-model
 patches. Validated directive application is still pending, so application code
 must not assume those directives affect canonical state yet.
 
+## Model Client Actor
+
+The runtime includes `ModelClientFrameActor`, an `IFrameActor` adapter over the
+domain-neutral `IModelClient` contract.
+
+```csharp
+builder.Services.AddSingleton<IModelClient, MyProviderClient>();
+
+builder.Services.AddCapabilityFrameRuntime(framework =>
+{
+    framework
+        .UseInMemoryStores()
+        .AddFrame<MyFrame>()
+        .AddModelClientActor();
+});
+```
+
+The actor handles model-backed frame actors, builds a `ModelClientRequest` from
+the frame prompt, manifest, output contract, and local context, extracts JSON
+from provider text, deserializes it to the frame output type, and attaches
+provider/model/token metadata to trace attributes.
+
+Concrete provider clients are intentionally not in the kernel. OpenAI,
+OpenRouter, Groq, local models, or hosted internal models can each implement
+`IModelClient` without changing frame or runtime code.
+
+## Output Validators
+
+Output validators are registered framework extensions:
+
+```csharp
+framework.AddOutputValidator<MyOutputValidator>();
+```
+
+Validators run after actor output is normalized and before reducers can mutate
+state. If a validator returns an error, the runtime stores a rejected artifact,
+marks the frame rejected, blocks the work item, emits a rejection trace, and
+returns `RuntimeRunStatus.ArtifactRejected`.
+
+The first built-in validator is `InteractionSpecOutputValidator`. It checks
+that model-generated interaction specs have a non-empty intent, legal component
+ids, allowed primitive names, and valid JSON object params. This protects the
+stored interaction boundary without adding domain assumptions.
+
 ## Read Model Materializers
 
 Read model materializers derive presentation state from graph, work items, and
@@ -152,6 +196,7 @@ The current runtime slice implements:
 - in-memory store mode selection,
 - frame registration,
 - actor registration,
+- output validator registration,
 - flow rule registration,
 - trace hook registration,
 - runtime hook registration,
@@ -162,7 +207,9 @@ The current runtime slice implements:
 - build-time validation for duplicate ids and missing store configuration,
 - session creation,
 - serial frame execution,
+- model-client actor adapter,
 - artifact persistence,
+- output validation before reduction,
 - reducer-batch application,
 - stored interaction specs,
 - durable user submissions,
@@ -172,8 +219,9 @@ The current runtime slice implements:
 - read-model refresh.
 
 The slice intentionally keeps persistence in memory and uses pluggable
-`IFrameActor` implementations. It does not yet include a production
-model-provider actor, decomposed validators, or full hook directive handling.
+`IFrameActor` and `IModelClient` implementations. It does not yet include
+concrete provider clients, primitive/submission validator decomposition, or full
+hook directive handling.
 
 ## Smoke Test
 

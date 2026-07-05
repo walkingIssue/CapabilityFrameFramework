@@ -53,14 +53,16 @@ src/
 
   CapabilityFrame.Framework.Core/
     Typed graph reader, payload registry, frame registry,
-    flow registry, reducer batch builder, JSON payload helpers.
+    flow registry, reducer batch builder, JSON payload helpers,
+    and built-in framework validators.
 
   CapabilityFrame.Framework.Runtime/
     DI-friendly builder, frozen runtime descriptor, module registration,
-    actor registration, hook/materializer registration, build-time validation,
-    in-memory session state, serial work-item execution, flow dispatch,
-    trace emission, read-model refresh, stored interaction specs, durable
-    user submissions, and interaction-submission reducers.
+    actor registration, model-client actor adapter, output validator
+    registration, hook/materializer registration, build-time validation,
+    in-memory session state, serial work-item execution, output validation,
+    flow dispatch, trace emission, read-model refresh, stored interaction
+    specs, durable user submissions, and interaction-submission reducers.
 
   CapabilityFrame.Framework.StandardFrames/
     Optional framework-supplied frame definitions and payloads.
@@ -71,13 +73,14 @@ tests/
     Contract and helper tests proving typed payload registration,
     typed graph reads, reducer batch writes, registry behavior,
     runtime builder/DI behavior, frame execution, interaction submission
-    resume behavior, and the ClarifyMissingIntent standard frame.
+    resume behavior, model-client actor execution, output validation rejection,
+    and the ClarifyMissingIntent standard frame.
 ```
 
 Still pending before the framework should be treated as production-ready:
 
-- real model-provider actor bindings,
-- decomposed output and primitive validators,
+- concrete provider clients such as OpenAI/OpenRouter/Groq adapters,
+- decomposed primitive and submission validators,
 - validated runtime hook directive handling,
 - persistence stores beyond in-memory,
 - richer trace/read/query APIs,

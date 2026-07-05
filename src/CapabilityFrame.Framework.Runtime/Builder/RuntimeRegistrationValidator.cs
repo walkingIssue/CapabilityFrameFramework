@@ -3,6 +3,7 @@ using CapabilityFrame.Framework.Abstractions.Frames;
 using CapabilityFrame.Framework.Abstractions.Hooks;
 using CapabilityFrame.Framework.Abstractions.ReadModels;
 using CapabilityFrame.Framework.Abstractions.Tracing;
+using CapabilityFrame.Framework.Abstractions.Validation;
 using CapabilityFrame.Framework.Runtime.Actors;
 using CapabilityFrame.Framework.Runtime.Interactions;
 
@@ -17,6 +18,7 @@ internal static class RuntimeRegistrationValidator
         IReadOnlyList<IRuntimeHook> runtimeHooks,
         IReadOnlyList<IReadModelMaterializer> readModelMaterializers,
         IReadOnlyList<IFrameActor> actors,
+        IReadOnlyList<IOutputValidator> outputValidators,
         IReadOnlyList<IInteractionSubmissionReducer> submissionReducers)
     {
         RequireUnique(
@@ -48,6 +50,10 @@ internal static class RuntimeRegistrationValidator
             actor => actor.Id,
             "actor id");
         RequireUnique(
+            outputValidators,
+            validator => validator.Id,
+            "output validator id");
+        RequireUnique(
             submissionReducers,
             reducer => reducer.Id,
             "interaction submission reducer id");
@@ -70,6 +76,15 @@ internal static class RuntimeRegistrationValidator
             if (hook.Phases.Count == 0)
             {
                 throw new InvalidOperationException($"Runtime hook '{hook.Id}' must declare at least one phase.");
+            }
+        }
+
+        foreach (var validator in outputValidators)
+        {
+            if (!typeof(CapabilityFrame.Framework.Abstractions.Frames.IFrameOutput).IsAssignableFrom(validator.OutputType))
+            {
+                throw new InvalidOperationException(
+                    $"Output validator '{validator.Id}' must target a type that implements IFrameOutput.");
             }
         }
     }

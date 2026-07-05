@@ -28,12 +28,16 @@ Implemented:
 - stored interaction specs,
 - durable user submissions,
 - interaction submission reducers,
-- runtime resume after user submission.
+- runtime resume after user submission,
+- model-client frame actor adapter,
+- output validator registration,
+- built-in interaction spec output validator,
+- artifact rejection status for invalid output.
 
 Next pressure points:
 
-- real model-provider actor binding,
-- output and primitive validator decomposition,
+- concrete provider clients,
+- primitive and submission validator decomposition,
 - hook directive application,
 - persistence store interfaces,
 - richer query/read APIs.
@@ -285,6 +289,39 @@ Definition of done:
 Status: complete for happy-path accepted submissions. Stale-submission,
 primitive-specific parsing, and richer validation belong to Stage 11.
 
+## Stage 4.8: Model Client Actor And Output Validation Gate
+
+Goal: let frame-authored work run against real model providers through a generic
+adapter while preventing malformed model output from reaching reducers.
+
+Implemented:
+
+- `ModelClientFrameActor`,
+- `.AddModelClientActor()` builder extension,
+- `IOutputValidator`,
+- `OutputValidator<TOutput>`,
+- `OutputValidationContext`,
+- `OutputValidationResult`,
+- output validator registration and descriptor exposure,
+- default `InteractionSpecOutputValidator`,
+- pre-reduction output validation in the runtime loop,
+- rejected artifact persistence for invalid output,
+- `RuntimeRunStatus.ArtifactRejected`,
+- rejection trace emission.
+
+Definition of done:
+
+- an app can register an `IModelClient` in DI and add model dispatch with
+  `.AddModelClientActor()`,
+- provider text wrapped in JSON fences can be extracted and deserialized into
+  the frame output type,
+- provider/model/token metadata is attached to trace,
+- invalid interaction primitive output is rejected before reducers run,
+- rejected output is durable and traceable.
+
+Status: complete for the framework adapter and first built-in output validator.
+Concrete provider clients and primitive/submission validators remain pending.
+
 ## Stage 5: ResearchCandidateSet Frame
 
 Goal: prove a model research frame can be authored as a frame definition.
@@ -534,16 +571,18 @@ Acceptance criteria before starting:
 The next coding milestone should be:
 
 ```text
-Real model actor adapter + typed validator decomposition
+Primitive/submission validator decomposition + provider-client smoke
 ```
 
 Reason:
 
-- the runtime loop is now real enough to host provider-backed actors,
-- the framework server currently proves control flow but not live model behavior,
-- validator decomposition is the guardrail that keeps real model output from
-  breaking the kernel,
-- both slices are domain-neutral and immediately useful to travel and coding
+- model-backed frame dispatch now exists, so the next risk is user-input and
+  primitive-level contract safety,
+- provider-client smoke tests prove the adapter works with live provider-style
+  responses without moving provider-specific code into the kernel,
+- primitive/submission validators are the guardrail that keeps stored
+  interaction specs and user submissions from breaking reducers,
+- the slice remains domain-neutral and immediately useful to travel and coding
   proof applications.
 
 ## Risks
