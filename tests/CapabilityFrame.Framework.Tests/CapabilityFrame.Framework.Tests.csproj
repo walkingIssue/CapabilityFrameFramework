@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
@@ -21,6 +22,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\CapabilityFrame.Framework.Abstractions\CapabilityFrame.Framework.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\CapabilityFrame.Framework.Core\CapabilityFrame.Framework.Core.csproj" />
+    <ProjectReference Include="..\..\src\CapabilityFrame.Framework.Runtime\CapabilityFrame.Framework.Runtime.csproj" />
     <ProjectReference Include="..\..\src\CapabilityFrame.Framework.StandardFrames\CapabilityFrame.Framework.StandardFrames.csproj" />
   </ItemGroup>
 

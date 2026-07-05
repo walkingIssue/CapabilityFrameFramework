@@ -98,7 +98,7 @@ CapabilityFrame.Framework.Core
 CapabilityFrame.Framework.Runtime
   Session runtime, agenda loop, model dispatch, artifact persistence,
   interaction storage, state event application, trace hook dispatch,
-  read model refresh.
+  read model refresh, and DI-friendly runtime composition.
 
 CapabilityFrame.Framework.Testing
   Fake model clients, scripted frame outputs, in-memory stores,
@@ -343,6 +343,57 @@ public interface ITraceReader
 Hooks are how product code builds indexes, analytics, read models, audit views,
 external synchronization, and safety monitors without taking ownership of the
 kernel state machine.
+
+### Runtime Hooks
+
+Runtime hooks are phase-based extension points inside the orchestration loop.
+They can observe snapshots and, when the phase allows it, return typed
+directives that the runtime validates and traces.
+
+```text
+BeforeFrameDispatch
+AfterArtifactValidated
+BeforeReduction
+AfterReduction
+BeforeFlow
+AfterTraceCommitted
+```
+
+Hooks do not receive a mutable graph. A hook that wants to affect execution
+returns a directive such as `AddWorkItem`, `BlockWorkItem`,
+`AugmentFrameContext`, `ReplacePromptDraft`, `RequestUserInteraction`, or
+`StopPath`.
+
+### Read Model Materializers
+
+Read model materializers derive presentation state from graph, work items, and
+trace records. They are the framework-supported way to show projections of work
+flowing through the system without treating the presentation layer as canonical
+state.
+
+Examples include work queues, dependency graphs, trace timelines, itineraries,
+review checklists, and status boards. The materializer contract is generic; the
+read model content can be domain-specific.
+
+### Builder And DI Composition
+
+The public composition surface should follow normal .NET conventions:
+
+```csharp
+builder.Services.AddCapabilityFrameRuntime(framework =>
+{
+    framework
+        .UseInMemoryStores()
+        .AddFrame<ClarifyMissingIntentFrame>()
+        .AddFlowRule<MissingFactBeforeContinuationRule>()
+        .AddTraceHook<MyTraceHook>()
+        .AddRuntimeHook<MyRuntimeHook>()
+        .AddReadModelMaterializer<MyWorkProjectionMaterializer>();
+});
+```
+
+The builder is mutable during application startup. `Build()` validates the
+registration graph and returns a frozen runtime.
 
 ## Extension Points
 

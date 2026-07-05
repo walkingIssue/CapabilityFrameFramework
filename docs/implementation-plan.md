@@ -155,6 +155,43 @@ Definition of done:
 - invalid primitive output still surfaces as artifact validation failure,
 - raw model JSON is still persisted.
 
+## Stage 4.5: Runtime Builder And Composition Slice
+
+Goal: prove the framework can be configured like a normal .NET library before
+the full turn loop is implemented.
+
+Implemented:
+
+- `CapabilityFrame.Framework.Runtime` project,
+- `CapabilityFrameRuntime.CreateBuilder()`,
+- `ICapabilityFrameBuilder.Build()`,
+- `UseInMemoryStores()`,
+- frame registration,
+- flow rule registration,
+- trace hook registration,
+- runtime hook registration,
+- read model materializer registration,
+- module registration,
+- `IServiceCollection.AddCapabilityFrameRuntime(...)`,
+- build-time validation for duplicate ids and missing store configuration.
+
+Smoke test:
+
+- non-travel `EchoFrameDefinition`,
+- no-op flow rule,
+- trace hook,
+- runtime hook,
+- read model materializer,
+- direct builder path,
+- DI path.
+
+Definition of done:
+
+- solution builds,
+- smoke tests pass,
+- the runtime descriptor exposes frozen registrations,
+- no product-domain code is required to compose a runtime.
+
 ## Stage 5: ResearchCandidateSet Frame
 
 Goal: prove a model research frame can be authored as a frame definition.

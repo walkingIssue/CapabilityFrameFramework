@@ -1,0 +1,162 @@
+using CapabilityFrame.Framework.Abstractions.Flow;
+using CapabilityFrame.Framework.Abstractions.Frames;
+using CapabilityFrame.Framework.Abstractions.Hooks;
+using CapabilityFrame.Framework.Abstractions.ReadModels;
+using CapabilityFrame.Framework.Abstractions.Tracing;
+using CapabilityFrame.Framework.Runtime;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace CapabilityFrame.Framework.Runtime.Builder;
+
+public interface ICapabilityFrameBuilder
+{
+    ICapabilityFrameBuilder UseInMemoryStores();
+    ICapabilityFrameBuilder AddFrame<TFrame>()
+        where TFrame : class, ICapabilityFrameDefinition;
+    ICapabilityFrameBuilder AddFrame(ICapabilityFrameDefinition frame);
+    ICapabilityFrameBuilder AddFlowRule<TFlowRule>()
+        where TFlowRule : class, IFrameFlowRule;
+    ICapabilityFrameBuilder AddFlowRule(IFrameFlowRule rule);
+    ICapabilityFrameBuilder AddTraceHook<TTraceHook>()
+        where TTraceHook : class, ITraceHook;
+    ICapabilityFrameBuilder AddTraceHook(ITraceHook hook);
+    ICapabilityFrameBuilder AddRuntimeHook<TRuntimeHook>()
+        where TRuntimeHook : class, IRuntimeHook;
+    ICapabilityFrameBuilder AddRuntimeHook(IRuntimeHook hook);
+    ICapabilityFrameBuilder AddReadModelMaterializer<TMaterializer>()
+        where TMaterializer : class, IReadModelMaterializer;
+    ICapabilityFrameBuilder AddReadModelMaterializer(IReadModelMaterializer materializer);
+    ICapabilityFrameBuilder AddModule(ICapabilityFrameModule module);
+    ICapabilityFrameRuntime Build(IServiceProvider? serviceProvider = null);
+}
+
+public interface ICapabilityFrameModule
+{
+    void Configure(ICapabilityFrameBuilder builder);
+}
+
+public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
+{
+    private readonly List<Func<IServiceProvider?, ICapabilityFrameDefinition>> _frameFactories = [];
+    private readonly List<Func<IServiceProvider?, IFrameFlowRule>> _flowRuleFactories = [];
+    private readonly List<Func<IServiceProvider?, ITraceHook>> _traceHookFactories = [];
+    private readonly List<Func<IServiceProvider?, IRuntimeHook>> _runtimeHookFactories = [];
+    private readonly List<Func<IServiceProvider?, IReadModelMaterializer>> _readModelFactories = [];
+    private bool _storesConfigured;
+
+    public ICapabilityFrameBuilder UseInMemoryStores()
+    {
+        _storesConfigured = true;
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddFrame<TFrame>()
+        where TFrame : class, ICapabilityFrameDefinition
+    {
+        _frameFactories.Add(serviceProvider => CreateInstance<TFrame>(serviceProvider));
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddFrame(ICapabilityFrameDefinition frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        _frameFactories.Add(_ => frame);
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddFlowRule<TFlowRule>()
+        where TFlowRule : class, IFrameFlowRule
+    {
+        _flowRuleFactories.Add(serviceProvider => CreateInstance<TFlowRule>(serviceProvider));
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddFlowRule(IFrameFlowRule rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        _flowRuleFactories.Add(_ => rule);
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddTraceHook<TTraceHook>()
+        where TTraceHook : class, ITraceHook
+    {
+        _traceHookFactories.Add(serviceProvider => CreateInstance<TTraceHook>(serviceProvider));
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddTraceHook(ITraceHook hook)
+    {
+        ArgumentNullException.ThrowIfNull(hook);
+        _traceHookFactories.Add(_ => hook);
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddRuntimeHook<TRuntimeHook>()
+        where TRuntimeHook : class, IRuntimeHook
+    {
+        _runtimeHookFactories.Add(serviceProvider => CreateInstance<TRuntimeHook>(serviceProvider));
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddRuntimeHook(IRuntimeHook hook)
+    {
+        ArgumentNullException.ThrowIfNull(hook);
+        _runtimeHookFactories.Add(_ => hook);
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddReadModelMaterializer<TMaterializer>()
+        where TMaterializer : class, IReadModelMaterializer
+    {
+        _readModelFactories.Add(serviceProvider => CreateInstance<TMaterializer>(serviceProvider));
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddReadModelMaterializer(IReadModelMaterializer materializer)
+    {
+        ArgumentNullException.ThrowIfNull(materializer);
+        _readModelFactories.Add(_ => materializer);
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddModule(ICapabilityFrameModule module)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        module.Configure(this);
+        return this;
+    }
+
+    public ICapabilityFrameRuntime Build(IServiceProvider? serviceProvider = null)
+    {
+        if (!_storesConfigured)
+        {
+            throw new InvalidOperationException(
+                "Capability frame runtime stores are not configured. Call UseInMemoryStores() or configure a store package before Build().");
+        }
+
+        var frames = _frameFactories.Select(factory => factory(serviceProvider)).ToArray();
+        var flowRules = _flowRuleFactories.Select(factory => factory(serviceProvider)).ToArray();
+        var traceHooks = _traceHookFactories.Select(factory => factory(serviceProvider)).ToArray();
+        var runtimeHooks = _runtimeHookFactories.Select(factory => factory(serviceProvider)).ToArray();
+        var readModelMaterializers = _readModelFactories.Select(factory => factory(serviceProvider)).ToArray();
+
+        RuntimeRegistrationValidator.Validate(frames, flowRules, traceHooks, runtimeHooks, readModelMaterializers);
+
+        return CapabilityFrameRuntime.FromRegistrations(
+            frames,
+            flowRules,
+            traceHooks,
+            runtimeHooks,
+            readModelMaterializers,
+            RuntimeStoreMode.InMemory);
+    }
+
+    private static T CreateInstance<T>(IServiceProvider? serviceProvider)
+        where T : class
+    {
+        return serviceProvider is null
+            ? Activator.CreateInstance<T>()
+            : ActivatorUtilities.CreateInstance<T>(serviceProvider);
+    }
+}

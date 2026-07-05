@@ -17,6 +17,7 @@ The goal is to extract a domain-neutral framework for traceable model-mediated w
 - stored interaction specs and submission parsing,
 - trace readers and hooks,
 - derived read model materializers,
+- DI-friendly runtime builder,
 - domain packs layered outside the kernel.
 
 Core invariant:
@@ -36,6 +37,7 @@ Every mutation is traceable to its work item, frame, artifact, submission, provi
 Start here:
 
 - [Definitions](docs/definitions.md)
+- [Features](docs/features.md)
 - [Framework Design](docs/framework-design.md)
 - [Implementation Plan](docs/implementation-plan.md)
 
@@ -53,6 +55,10 @@ src/
     Typed graph reader, payload registry, frame registry,
     flow registry, reducer batch builder, JSON payload helpers.
 
+  CapabilityFrame.Framework.Runtime/
+    DI-friendly builder, frozen runtime descriptor, module registration,
+    hook/materializer registration, and build-time validation.
+
   CapabilityFrame.Framework.StandardFrames/
     Optional framework-supplied frame definitions and payloads.
     The first implemented frame is ClarifyMissingIntent.
@@ -61,7 +67,7 @@ tests/
   CapabilityFrame.Framework.Tests/
     Contract and helper tests proving typed payload registration,
     typed graph reads, reducer batch writes, registry behavior,
-    and the ClarifyMissingIntent standard frame.
+    runtime builder/DI behavior, and the ClarifyMissingIntent standard frame.
 ```
 
 Run:
