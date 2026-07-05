@@ -3,6 +3,7 @@ using CapabilityFrame.Framework.Abstractions.Frames;
 using CapabilityFrame.Framework.Abstractions.Hooks;
 using CapabilityFrame.Framework.Abstractions.ReadModels;
 using CapabilityFrame.Framework.Abstractions.Tracing;
+using CapabilityFrame.Framework.Runtime.Actors;
 
 namespace CapabilityFrame.Framework.Runtime.Builder;
 
@@ -13,7 +14,8 @@ internal static class RuntimeRegistrationValidator
         IReadOnlyList<IFrameFlowRule> flowRules,
         IReadOnlyList<ITraceHook> traceHooks,
         IReadOnlyList<IRuntimeHook> runtimeHooks,
-        IReadOnlyList<IReadModelMaterializer> readModelMaterializers)
+        IReadOnlyList<IReadModelMaterializer> readModelMaterializers,
+        IReadOnlyList<IFrameActor> actors)
     {
         RequireUnique(
             frames,
@@ -39,6 +41,10 @@ internal static class RuntimeRegistrationValidator
             readModelMaterializers,
             materializer => materializer.Id,
             "read model materializer id");
+        RequireUnique(
+            actors,
+            actor => actor.Id,
+            "actor id");
 
         foreach (var frame in frames)
         {

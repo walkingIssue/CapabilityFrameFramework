@@ -1,11 +1,22 @@
+using System.Text.Json;
+using CapabilityFrame.Framework.Abstractions.Artifacts;
 using CapabilityFrame.Framework.Abstractions.Flow;
+using CapabilityFrame.Framework.Abstractions.Events;
 using CapabilityFrame.Framework.Abstractions.Frames;
+using CapabilityFrame.Framework.Abstractions.Graph;
 using CapabilityFrame.Framework.Abstractions.Hooks;
+using CapabilityFrame.Framework.Abstractions.Interactions;
 using CapabilityFrame.Framework.Abstractions.ReadModels;
+using CapabilityFrame.Framework.Abstractions.Reducers;
+using CapabilityFrame.Framework.Abstractions.Sessions;
 using CapabilityFrame.Framework.Abstractions.Tracing;
+using CapabilityFrame.Framework.Abstractions.WorkItems;
 using CapabilityFrame.Framework.Core.Flow;
 using CapabilityFrame.Framework.Core.Frames;
+using CapabilityFrame.Framework.Runtime.Actors;
 using CapabilityFrame.Framework.Runtime.Builder;
+using CapabilityFrame.Framework.Runtime.Execution;
+using CapabilityFrame.Framework.Runtime.Stores;
 
 namespace CapabilityFrame.Framework.Runtime;
 
@@ -17,6 +28,17 @@ public interface ICapabilityFrameRuntime
     IReadOnlyList<ITraceHook> TraceHooks { get; }
     IReadOnlyList<IRuntimeHook> RuntimeHooks { get; }
     IReadOnlyList<IReadModelMaterializer> ReadModelMaterializers { get; }
+    IReadOnlyList<IFrameActor> Actors { get; }
+    ValueTask<FrameworkSession> StartSessionAsync(
+        StartSessionRequest request,
+        CancellationToken cancellationToken = default);
+    ValueTask<RuntimeTurnResult> RunUntilBlockedAsync(
+        string sessionId,
+        int maxTurns = 32,
+        CancellationToken cancellationToken = default);
+    ValueTask<RuntimeSnapshot> ReadSessionAsync(
+        string sessionId,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
@@ -27,6 +49,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         IReadOnlyList<ITraceHook> traceHooks,
         IReadOnlyList<IRuntimeHook> runtimeHooks,
         IReadOnlyList<IReadModelMaterializer> readModelMaterializers,
+        IReadOnlyList<IFrameActor> actors,
         RuntimeDescriptor descriptor)
     {
         Frames = frames;
@@ -34,8 +57,11 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         TraceHooks = traceHooks;
         RuntimeHooks = runtimeHooks;
         ReadModelMaterializers = readModelMaterializers;
+        Actors = actors;
         Descriptor = descriptor;
     }
+
+    private readonly InMemoryRuntimeStore _store = new();
 
     public RuntimeDescriptor Descriptor { get; }
     public IFrameRegistry Frames { get; }
@@ -43,6 +69,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
     public IReadOnlyList<ITraceHook> TraceHooks { get; }
     public IReadOnlyList<IRuntimeHook> RuntimeHooks { get; }
     public IReadOnlyList<IReadModelMaterializer> ReadModelMaterializers { get; }
+    public IReadOnlyList<IFrameActor> Actors { get; }
 
     public static ICapabilityFrameBuilder CreateBuilder() => new CapabilityFrameBuilder();
 
@@ -52,6 +79,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         IReadOnlyList<ITraceHook> traceHooks,
         IReadOnlyList<IRuntimeHook> runtimeHooks,
         IReadOnlyList<IReadModelMaterializer> readModelMaterializers,
+        IReadOnlyList<IFrameActor> actors,
         RuntimeStoreMode storeMode)
     {
         var frameRegistry = new FrameRegistry();
@@ -96,6 +124,11 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
                 .Select(materializer => new RuntimeExtensionDescriptor(
                     materializer.Id,
                     materializer.GetType().FullName ?? materializer.GetType().Name))
+                .ToArray(),
+            actors
+                .Select(actor => new RuntimeExtensionDescriptor(
+                    actor.Id,
+                    actor.GetType().FullName ?? actor.GetType().Name))
                 .ToArray());
 
         return new CapabilityFrameRuntime(
@@ -104,7 +137,467 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             traceHooks.ToArray(),
             runtimeHooks.ToArray(),
             readModelMaterializers.ToArray(),
+            actors.ToArray(),
             descriptor);
+    }
+
+    public ValueTask<FrameworkSession> StartSessionAsync(
+        StartSessionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(_store.Start(request));
+    }
+
+    public async ValueTask<RuntimeTurnResult> RunUntilBlockedAsync(
+        string sessionId,
+        int maxTurns = 32,
+        CancellationToken cancellationToken = default)
+    {
+        if (maxTurns <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxTurns), "Max turns must be greater than zero.");
+        }
+
+        var turns = 0;
+        while (turns < maxTurns)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var state = _store.GetState(sessionId);
+            var workItem = state.NextOpenWorkItem();
+            if (workItem is null)
+            {
+                return new RuntimeTurnResult(
+                    RuntimeRunStatus.NoOpenWork,
+                    sessionId,
+                    turns,
+                    "No open work items remain.",
+                    state.Snapshot());
+            }
+
+            if (!Frames.TryResolve(workItem.Kind, out var definition))
+            {
+                return new RuntimeTurnResult(
+                    RuntimeRunStatus.BlockedNoFrame,
+                    sessionId,
+                    turns,
+                    $"No frame is registered for work item kind '{workItem.Kind}'.",
+                    state.Snapshot());
+            }
+
+            var executed = await ExecuteOneAsync(state, workItem, definition, cancellationToken);
+            turns++;
+            if (executed == RuntimeRunStatus.WaitingForUser)
+            {
+                return new RuntimeTurnResult(
+                    RuntimeRunStatus.WaitingForUser,
+                    sessionId,
+                    turns,
+                    "Runtime stopped at a user interaction boundary.",
+                    state.Snapshot());
+            }
+
+            if (executed == RuntimeRunStatus.BlockedNoActor)
+            {
+                return new RuntimeTurnResult(
+                    RuntimeRunStatus.BlockedNoActor,
+                    sessionId,
+                    turns - 1,
+                    $"No actor can handle work item '{workItem.Kind}'.",
+                    state.Snapshot());
+            }
+        }
+
+        return new RuntimeTurnResult(
+            RuntimeRunStatus.MaxTurnsReached,
+            sessionId,
+            turns,
+            $"Stopped after maxTurns={maxTurns}.",
+            _store.Snapshot(sessionId));
+    }
+
+    public ValueTask<RuntimeSnapshot> ReadSessionAsync(
+        string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(_store.Snapshot(sessionId));
+    }
+
+    private async ValueTask<RuntimeRunStatus> ExecuteOneAsync(
+        RuntimeSessionState state,
+        WorkItem workItem,
+        ICapabilityFrameDefinition definition,
+        CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var activeWorkItem = workItem with
+        {
+            Status = WorkItemStatus.InProgress,
+            UpdatedAt = now
+        };
+        state.ReplaceWorkItem(activeWorkItem);
+
+        var frame = new CapabilityFrameEnvelope(
+            $"frame_{state.Frames.Count + 1}",
+            state.Session.Id,
+            state.Session.Revision,
+            activeWorkItem.Id,
+            activeWorkItem.Kind,
+            definition.Actor,
+            activeWorkItem.Goal,
+            "{}",
+            definition.Manifest,
+            definition.UntypedOutputContract,
+            definition.TransitionPolicy,
+            FrameStatus.Created,
+            now,
+            null);
+        var invoker = new FrameDefinitionInvoker(definition);
+        var localContext = invoker.BuildContext(new FrameExecutionContext(
+            state.Session,
+            activeWorkItem,
+            state.Graph,
+            state.WorkItems.Where(work => work.Status == WorkItemStatus.Open).ToArray()));
+        var prompt = invoker.BuildPrompt(localContext);
+        frame = frame with
+        {
+            LocalContextJson = JsonSerializer.Serialize(localContext),
+            Status = FrameStatus.Dispatched
+        };
+        state.Frames.Add(frame);
+
+        await DispatchRuntimeHooksAsync(RuntimeHookPhase.BeforeFrameDispatch, RuntimeHookAccess.ReadOnly, state, frame, activeWorkItem, null, null, null, null, cancellationToken);
+
+        var actorContext = new FrameActorContext(
+            state.Session,
+            frame,
+            activeWorkItem,
+            state.Graph,
+            localContext,
+            prompt,
+            definition.OutputType);
+        var actor = Actors.FirstOrDefault(candidate => candidate.CanHandle(actorContext));
+        if (actor is null)
+        {
+            state.ReplaceWorkItem(activeWorkItem with
+            {
+                Status = WorkItemStatus.Blocked,
+                UpdatedAt = DateTimeOffset.UtcNow
+            });
+            return RuntimeRunStatus.BlockedNoActor;
+        }
+
+        var actorResult = await actor.ExecuteAsync(actorContext, cancellationToken);
+        if (!definition.OutputType.IsInstanceOfType(actorResult.Output))
+        {
+            throw new InvalidOperationException(
+                $"Actor '{actor.Id}' returned '{actorResult.Output.GetType().Name}' for frame '{definition.Id}', expected '{definition.OutputType.Name}'.");
+        }
+
+        var normalizedJson = JsonSerializer.Serialize(actorResult.Output, definition.OutputType);
+        var artifact = new ModelArtifact(
+            $"artifact_{state.Artifacts.Count + 1}",
+            state.Session.Id,
+            frame.Id,
+            definition.Actor,
+            definition.UntypedOutputContract.ArtifactKind,
+            actorResult.RawJson ?? normalizedJson,
+            normalizedJson,
+            ArtifactValidationStatus.Accepted,
+            [],
+            DateTimeOffset.UtcNow);
+        state.Artifacts.Add(artifact);
+        frame = frame with { Status = FrameStatus.Validated };
+        ReplaceFrame(state, frame);
+
+        await DispatchRuntimeHooksAsync(RuntimeHookPhase.AfterArtifactValidated, RuntimeHookAccess.ProposeDirectives, state, frame, activeWorkItem, artifact, null, null, null, cancellationToken);
+        await DispatchRuntimeHooksAsync(RuntimeHookPhase.BeforeReduction, RuntimeHookAccess.ReadOnly, state, frame, activeWorkItem, artifact, null, null, null, cancellationToken);
+
+        var reductionContext = new FrameReductionContext(
+            state.Session,
+            frame,
+            activeWorkItem,
+            state.Graph);
+        var reducerResult = invoker.Reduce(reductionContext, artifact, actorResult.Output);
+        ApplyReducerResult(state, reducerResult, frame, artifact);
+
+        frame = frame with
+        {
+            Status = reducerResult.InteractionSpecs.Count > 0 ? FrameStatus.InteractionPresented : FrameStatus.Reduced,
+            ClosedAt = reducerResult.InteractionSpecs.Count > 0 ? null : DateTimeOffset.UtcNow
+        };
+        ReplaceFrame(state, frame);
+
+        var closedWorkItem = activeWorkItem with
+        {
+            Status = reducerResult.InteractionSpecs.Count > 0 ? WorkItemStatus.WaitingForUser : WorkItemStatus.Closed,
+            UpdatedAt = DateTimeOffset.UtcNow,
+            ClosedAt = reducerResult.InteractionSpecs.Count > 0 ? null : DateTimeOffset.UtcNow
+        };
+        state.ReplaceWorkItem(closedWorkItem);
+
+        await DispatchRuntimeHooksAsync(RuntimeHookPhase.AfterReduction, RuntimeHookAccess.ProposeDirectives, state, frame, closedWorkItem, artifact, null, null, null, cancellationToken);
+        await AppendTraceAsync(
+            state,
+            new TraceRecord(
+                $"trace_{state.Trace.Count + 1}",
+                state.Session.Id,
+                state.Session.Revision,
+                new TraceSubject(TraceSubjectKind.CapabilityFrame, frame.Id),
+                TraceAction.Reduced,
+                $"{definition.Id} reduced actor output.",
+                [new TraceSubject(TraceSubjectKind.ModelArtifact, artifact.Id)],
+                MergeTraceAttributes(actorResult.TraceAttributes, new Dictionary<string, string>
+                {
+                    ["actor"] = definition.Actor.ToString(),
+                    ["actorId"] = actor.Id,
+                    ["workItemKind"] = activeWorkItem.Kind
+                }),
+                DateTimeOffset.UtcNow),
+            frame,
+            closedWorkItem,
+            artifact,
+            null,
+            null,
+            cancellationToken);
+
+        await DispatchFlowAsync(state, frame, closedWorkItem, artifact, reducerResult, cancellationToken);
+        await RefreshReadModelsAsync(state, cancellationToken);
+        await DispatchRuntimeHooksAsync(RuntimeHookPhase.AfterTraceCommitted, RuntimeHookAccess.ReadOnly, state, frame, closedWorkItem, artifact, null, null, null, cancellationToken);
+
+        return reducerResult.InteractionSpecs.Count > 0
+            ? RuntimeRunStatus.WaitingForUser
+            : RuntimeRunStatus.NoOpenWork;
+    }
+
+    private async ValueTask DispatchFlowAsync(
+        RuntimeSessionState state,
+        CapabilityFrameEnvelope frame,
+        WorkItem workItem,
+        ModelArtifact artifact,
+        ReducerResult reducerResult,
+        CancellationToken cancellationToken)
+    {
+        await DispatchRuntimeHooksAsync(RuntimeHookPhase.BeforeFlow, RuntimeHookAccess.ProposeDirectives, state, frame, workItem, artifact, null, null, null, cancellationToken);
+
+        var flowContext = new FrameFlowContext(
+            state.Session,
+            frame,
+            workItem,
+            state.Graph,
+            artifact,
+            state.WorkItems.Where(item => item.Status == WorkItemStatus.Open).ToArray(),
+            reducerResult.FlowIntents
+                .Select(intent => new FrameFlowIntentView(
+                    intent.Intent,
+                    intent.SourceNodeId,
+                    intent.Rationale,
+                    intent.Properties))
+                .ToArray());
+
+        foreach (var rule in Flow.OrderedRules.Where(rule => rule.Applies(flowContext)))
+        {
+            var decision = rule.Evaluate(flowContext);
+            foreach (var item in decision.WorkItemsToAdd)
+            {
+                state.WorkItems.Add(item);
+            }
+
+            await AppendTraceAsync(
+                state,
+                new TraceRecord(
+                    $"trace_{state.Trace.Count + 1}",
+                    state.Session.Id,
+                    state.Session.Revision,
+                    new TraceSubject(TraceSubjectKind.WorkItem, workItem.Id),
+                    TraceAction.Routed,
+                    decision.Rationale,
+                    [new TraceSubject(TraceSubjectKind.CapabilityFrame, frame.Id)],
+                    new Dictionary<string, string>
+                    {
+                        ["ruleId"] = decision.RuleId,
+                        ["decision"] = decision.Kind.ToString()
+                    },
+                    DateTimeOffset.UtcNow),
+                frame,
+                workItem,
+                artifact,
+                null,
+                null,
+                cancellationToken);
+        }
+    }
+
+    private void ApplyReducerResult(
+        RuntimeSessionState state,
+        ReducerResult result,
+        CapabilityFrameEnvelope frame,
+        ModelArtifact artifact)
+    {
+        foreach (var mutation in result.GraphMutations)
+        {
+            switch (mutation)
+            {
+                case AddGraphNode add:
+                    state.Nodes.Add(add.Node);
+                    break;
+                case UpdateGraphNode update:
+                    ReplaceNode(state, update.Node);
+                    break;
+                case AddGraphEdge add:
+                    state.Edges.Add(add.Edge);
+                    break;
+            }
+        }
+
+        foreach (var mutation in result.WorkItemMutations)
+        {
+            switch (mutation)
+            {
+                case AddWorkItem add:
+                    state.WorkItems.Add(add.WorkItem);
+                    break;
+                case UpdateWorkItem update:
+                    state.ReplaceWorkItem(update.WorkItem);
+                    break;
+            }
+        }
+
+        foreach (var draft in result.InteractionSpecs)
+        {
+            state.InteractionSpecs.Add(new InteractionSpec(
+                $"interaction_{state.InteractionSpecs.Count + 1}",
+                state.Session.Id,
+                frame.Id,
+                state.Session.Revision,
+                draft.Intent,
+                draft.Components,
+                draft.SubmissionSchemaJson,
+                $"spec_hash_{state.InteractionSpecs.Count + 1}",
+                InteractionSpecStatus.Open,
+                DateTimeOffset.UtcNow,
+                null));
+        }
+
+        foreach (var draft in result.Events)
+        {
+            var eventDraft = draft with
+            {
+                SourceFrameId = draft.SourceFrameId ?? frame.Id,
+                SourceArtifactId = draft.SourceArtifactId ?? artifact.Id
+            };
+            state.AddEvent(eventDraft);
+        }
+    }
+
+    private async ValueTask DispatchRuntimeHooksAsync(
+        RuntimeHookPhase phase,
+        RuntimeHookAccess access,
+        RuntimeSessionState state,
+        CapabilityFrameEnvelope? frame,
+        WorkItem? workItem,
+        ModelArtifact? artifact,
+        InteractionSpec? interactionSpec,
+        UserSubmission? submission,
+        StateEvent? stateEvent,
+        CancellationToken cancellationToken)
+    {
+        foreach (var hook in RuntimeHooks.Where(hook => hook.Phases.Contains(phase)))
+        {
+            var result = await hook.HandleAsync(new RuntimeHookContext(
+                phase,
+                access,
+                state.Session,
+                state.Graph,
+                workItem,
+                frame,
+                artifact,
+                interactionSpec,
+                submission,
+                stateEvent,
+                state.Trace.ToArray()), cancellationToken);
+            state.ReadModelPatches.AddRange(result.ReadModelPatches);
+        }
+    }
+
+    private async ValueTask RefreshReadModelsAsync(
+        RuntimeSessionState state,
+        CancellationToken cancellationToken)
+    {
+        foreach (var materializer in ReadModelMaterializers)
+        {
+            var patches = await materializer.MaterializeAsync(new ReadModelMaterializationContext(
+                state.Session,
+                state.Graph,
+                state.WorkItems.Where(work => work.Status == WorkItemStatus.Open).ToArray(),
+                state.Trace.ToArray()), cancellationToken);
+            state.ReadModelPatches.AddRange(patches);
+        }
+    }
+
+    private async ValueTask AppendTraceAsync(
+        RuntimeSessionState state,
+        TraceRecord record,
+        CapabilityFrameEnvelope? frame,
+        WorkItem? workItem,
+        ModelArtifact? artifact,
+        InteractionSpec? interactionSpec,
+        UserSubmission? submission,
+        CancellationToken cancellationToken)
+    {
+        state.Trace.Add(record);
+        foreach (var hook in TraceHooks)
+        {
+            await hook.OnTraceAsync(new TraceHookContext(
+                state.Session,
+                record,
+                frame,
+                workItem,
+                artifact,
+                interactionSpec,
+                submission,
+                null,
+                state.Graph), cancellationToken);
+        }
+    }
+
+    private static IReadOnlyDictionary<string, string> MergeTraceAttributes(
+        IReadOnlyDictionary<string, string>? actorAttributes,
+        IReadOnlyDictionary<string, string> runtimeAttributes)
+    {
+        var merged = new Dictionary<string, string>(runtimeAttributes, StringComparer.Ordinal);
+        if (actorAttributes is not null)
+        {
+            foreach (var pair in actorAttributes)
+            {
+                merged[pair.Key] = pair.Value;
+            }
+        }
+
+        return merged;
+    }
+
+    private static void ReplaceFrame(
+        RuntimeSessionState state,
+        CapabilityFrameEnvelope frame)
+    {
+        var index = state.Frames.FindIndex(existing => string.Equals(existing.Id, frame.Id, StringComparison.Ordinal));
+        if (index >= 0)
+        {
+            state.Frames[index] = frame;
+        }
+    }
+
+    private static void ReplaceNode(
+        RuntimeSessionState state,
+        GraphNode node)
+    {
+        var index = state.Nodes.FindIndex(existing => string.Equals(existing.Id, node.Id, StringComparison.Ordinal));
+        if (index >= 0)
+        {
+            state.Nodes[index] = node;
+        }
     }
 }
 
@@ -114,7 +607,8 @@ public sealed record RuntimeDescriptor(
     IReadOnlyList<RuntimeExtensionDescriptor> FlowRules,
     IReadOnlyList<RuntimeExtensionDescriptor> TraceHooks,
     IReadOnlyList<RuntimeHookDescriptor> RuntimeHooks,
-    IReadOnlyList<RuntimeExtensionDescriptor> ReadModelMaterializers);
+    IReadOnlyList<RuntimeExtensionDescriptor> ReadModelMaterializers,
+    IReadOnlyList<RuntimeExtensionDescriptor> Actors);
 
 public sealed record FrameRegistrationDescriptor(
     string FrameId,

@@ -4,6 +4,7 @@ using CapabilityFrame.Framework.Abstractions.Hooks;
 using CapabilityFrame.Framework.Abstractions.ReadModels;
 using CapabilityFrame.Framework.Abstractions.Tracing;
 using CapabilityFrame.Framework.Runtime;
+using CapabilityFrame.Framework.Runtime.Actors;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace CapabilityFrame.Framework.Runtime.Builder;
@@ -26,6 +27,9 @@ public interface ICapabilityFrameBuilder
     ICapabilityFrameBuilder AddReadModelMaterializer<TMaterializer>()
         where TMaterializer : class, IReadModelMaterializer;
     ICapabilityFrameBuilder AddReadModelMaterializer(IReadModelMaterializer materializer);
+    ICapabilityFrameBuilder AddActor<TActor>()
+        where TActor : class, IFrameActor;
+    ICapabilityFrameBuilder AddActor(IFrameActor actor);
     ICapabilityFrameBuilder AddModule(ICapabilityFrameModule module);
     ICapabilityFrameRuntime Build(IServiceProvider? serviceProvider = null);
 }
@@ -42,6 +46,7 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
     private readonly List<Func<IServiceProvider?, ITraceHook>> _traceHookFactories = [];
     private readonly List<Func<IServiceProvider?, IRuntimeHook>> _runtimeHookFactories = [];
     private readonly List<Func<IServiceProvider?, IReadModelMaterializer>> _readModelFactories = [];
+    private readonly List<Func<IServiceProvider?, IFrameActor>> _actorFactories = [];
     private bool _storesConfigured;
 
     public ICapabilityFrameBuilder UseInMemoryStores()
@@ -120,6 +125,20 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
         return this;
     }
 
+    public ICapabilityFrameBuilder AddActor<TActor>()
+        where TActor : class, IFrameActor
+    {
+        _actorFactories.Add(serviceProvider => CreateInstance<TActor>(serviceProvider));
+        return this;
+    }
+
+    public ICapabilityFrameBuilder AddActor(IFrameActor actor)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        _actorFactories.Add(_ => actor);
+        return this;
+    }
+
     public ICapabilityFrameBuilder AddModule(ICapabilityFrameModule module)
     {
         ArgumentNullException.ThrowIfNull(module);
@@ -140,8 +159,9 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
         var traceHooks = _traceHookFactories.Select(factory => factory(serviceProvider)).ToArray();
         var runtimeHooks = _runtimeHookFactories.Select(factory => factory(serviceProvider)).ToArray();
         var readModelMaterializers = _readModelFactories.Select(factory => factory(serviceProvider)).ToArray();
+        var actors = _actorFactories.Select(factory => factory(serviceProvider)).ToArray();
 
-        RuntimeRegistrationValidator.Validate(frames, flowRules, traceHooks, runtimeHooks, readModelMaterializers);
+        RuntimeRegistrationValidator.Validate(frames, flowRules, traceHooks, runtimeHooks, readModelMaterializers, actors);
 
         return CapabilityFrameRuntime.FromRegistrations(
             frames,
@@ -149,6 +169,7 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
             traceHooks,
             runtimeHooks,
             readModelMaterializers,
+            actors,
             RuntimeStoreMode.InMemory);
     }
 

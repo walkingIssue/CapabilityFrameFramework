@@ -1,9 +1,13 @@
 using CapabilityFrame.Framework.Abstractions.Flow;
+using CapabilityFrame.Framework.Abstractions.Graph;
 using CapabilityFrame.Framework.Abstractions.Hooks;
 using CapabilityFrame.Framework.Abstractions.ReadModels;
 using CapabilityFrame.Framework.Abstractions.Tracing;
+using CapabilityFrame.Framework.Abstractions.WorkItems;
 using CapabilityFrame.Framework.Runtime;
+using CapabilityFrame.Framework.Runtime.Actors;
 using CapabilityFrame.Framework.Runtime.DependencyInjection;
+using CapabilityFrame.Framework.Runtime.Execution;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace CapabilityFrame.Framework.Tests;
@@ -21,6 +25,7 @@ public sealed class RuntimeBuilderTests
             .AddTraceHook(new SmokeTraceHook())
             .AddRuntimeHook(new SmokeRuntimeHook())
             .AddReadModelMaterializer(new SmokeReadModelMaterializer())
+            .AddActor(new ScriptedFrameActor())
             .Build();
 
         Assert.Equal(RuntimeStoreMode.InMemory, runtime.Descriptor.StoreMode);
@@ -29,6 +34,7 @@ public sealed class RuntimeBuilderTests
         Assert.Equal("smoke_trace", Assert.Single(runtime.Descriptor.TraceHooks).Id);
         Assert.Equal("smoke_runtime", Assert.Single(runtime.Descriptor.RuntimeHooks).Id);
         Assert.Equal("smoke_work_view", Assert.Single(runtime.Descriptor.ReadModelMaterializers).Id);
+        Assert.Equal("scripted_actor", Assert.Single(runtime.Descriptor.Actors).Id);
         Assert.IsType<EchoFrameDefinition>(runtime.Frames.Resolve("EchoWork"));
     }
 
@@ -44,7 +50,8 @@ public sealed class RuntimeBuilderTests
                 .AddFlowRule<SmokeFlowRule>()
                 .AddTraceHook<SmokeTraceHook>()
                 .AddRuntimeHook<SmokeRuntimeHook>()
-                .AddReadModelMaterializer<SmokeReadModelMaterializer>();
+                .AddReadModelMaterializer<SmokeReadModelMaterializer>()
+                .AddActor<ScriptedFrameActor>();
         });
 
         using var provider = services.BuildServiceProvider();
@@ -52,6 +59,7 @@ public sealed class RuntimeBuilderTests
 
         Assert.Equal("EchoWork", Assert.Single(runtime.Descriptor.Frames).WorkItemKind);
         Assert.Equal("smoke_work_view", Assert.Single(runtime.ReadModelMaterializers).Id);
+        Assert.Equal("scripted_actor", Assert.Single(runtime.Actors).Id);
     }
 
     [Fact]
@@ -79,6 +87,61 @@ public sealed class RuntimeBuilderTests
         var error = Assert.Throws<InvalidOperationException>(() => builder.Build());
 
         Assert.Contains("stores are not configured", error.Message);
+    }
+
+    [Fact]
+    public async Task Runtime_ExecutesQueuedWorkWithScriptedActor()
+    {
+        var actor = new ScriptedFrameActor()
+            .Add(
+                "EchoWork",
+                new EchoOutput("hello runtime"),
+                new Dictionary<string, string>
+                {
+                    ["agentRole"] = "echo_agent"
+                });
+        var runtime = CapabilityFrameRuntime
+            .CreateBuilder()
+            .UseInMemoryStores()
+            .AddFrame(new EchoFrameDefinition())
+            .AddFlowRule(new SmokeFlowRule())
+            .AddTraceHook(new SmokeTraceHook())
+            .AddRuntimeHook(new SmokeRuntimeHook())
+            .AddReadModelMaterializer(new SmokeReadModelMaterializer())
+            .AddActor(actor)
+            .Build();
+
+        await runtime.StartSessionAsync(new StartSessionRequest(
+            "session_runtime",
+            "Echo this.",
+            [],
+            [],
+            [
+                new WorkItem(
+                    "work_echo",
+                    "session_runtime",
+                    "EchoWork",
+                    WorkItemStatus.Open,
+                    "Echo this.",
+                    1,
+                    [],
+                    null,
+                    null,
+                    DateTimeOffset.UtcNow,
+                    null,
+                    null)
+            ]));
+
+        var result = await runtime.RunUntilBlockedAsync("session_runtime");
+
+        Assert.Equal(RuntimeRunStatus.NoOpenWork, result.Status);
+        Assert.Equal(1, result.TurnsExecuted);
+        Assert.Single(result.Snapshot.Artifacts);
+        Assert.Contains(result.Snapshot.Trace, trace =>
+            trace.Attributes.TryGetValue("agentRole", out var role) && role == "echo_agent");
+        Assert.Contains(result.Snapshot.Trace, trace => trace.Action == TraceAction.Routed);
+        Assert.Equal(WorkItemStatus.Closed, Assert.Single(result.Snapshot.WorkItems).Status);
+        Assert.NotEmpty(result.Snapshot.ReadModelPatches);
     }
 }
 
@@ -131,6 +194,13 @@ public sealed class SmokeReadModelMaterializer : IReadModelMaterializer
         ReadModelMaterializationContext context,
         CancellationToken cancellationToken = default)
     {
-        return ValueTask.FromResult<IReadOnlyList<ReadModelPatch>>([]);
+        return ValueTask.FromResult<IReadOnlyList<ReadModelPatch>>(
+        [
+            new ReadModelPatch(
+                new ReadModelKey("smoke_work_view", context.Session.Id),
+                "replace",
+                """{"status":"materialized"}""",
+                context.Trace.Select(trace => trace.Subject).ToArray())
+        ]);
     }
 }
