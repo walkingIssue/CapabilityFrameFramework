@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CapabilityFrame.Framework.Abstractions.Artifacts;
 using CapabilityFrame.Framework.Abstractions.Frames;
 using CapabilityFrame.Framework.Abstractions.Sessions;
@@ -214,6 +215,77 @@ public sealed class MicrosoftChatClientFrameActorTests
         Assert.Contains("\"text\": null", record.RequestJson);
         Assert.Contains("\"textLength\"", record.ResponseJson);
         Assert.DoesNotContain("debug audit capture", record.ResponseJson);
+    }
+
+    [Fact]
+    public async Task CompositeMicrosoftChatClientAuditSink_FansOutAuditRecords()
+    {
+        var first = new InMemoryMicrosoftChatClientAuditSink();
+        var second = new InMemoryMicrosoftChatClientAuditSink();
+        var sink = new CompositeMicrosoftChatClientAuditSink(first, second);
+        var record = CreateAuditRecord();
+
+        await sink.RecordAsync(record);
+
+        Assert.Same(record, Assert.Single(first.Records));
+        Assert.Same(record, Assert.Single(second.Records));
+    }
+
+    [Fact]
+    public async Task ActivitySourceMicrosoftChatClientAuditSink_EmitsSpanWithCorrelationTags()
+    {
+        var sourceName = $"capability-frame-test-{Guid.NewGuid():N}";
+        using var source = new ActivitySource(sourceName);
+        var activities = new List<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = activitySource => activitySource.Name == sourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activity => activities.Add(activity)
+        };
+        ActivitySource.AddActivityListener(listener);
+        var sink = new ActivitySourceMicrosoftChatClientAuditSink(
+            source,
+            new MicrosoftChatClientActivityAuditSinkOptions(IncludeJsonPayloads: true));
+
+        await sink.RecordAsync(CreateAuditRecord());
+
+        var activity = Assert.Single(activities);
+        Assert.Equal("capability_frame.microsoft.chat", activity.OperationName);
+        Assert.Contains(activity.Tags, tag =>
+            tag.Key == "capability_frame.session.id" &&
+            tag.Value == "audit_session");
+        Assert.Contains(activity.Tags, tag =>
+            tag.Key == "capability_frame.audit.mode" &&
+            tag.Value == nameof(WorkflowAuditMode.AgentExecutionTrace));
+        Assert.Contains(activity.Tags, tag =>
+            tag.Key == "gen_ai.system" &&
+            tag.Value == "microsoft.extensions.ai");
+        Assert.Contains(activity.Events, activityEvent =>
+            activityEvent.Name == "microsoft.chat.request" &&
+            activityEvent.Tags.Any(tag =>
+                tag.Key == "capability_frame.audit.request_json" &&
+                (string?)tag.Value == """{"messages":[]}"""));
+        Assert.Contains(activity.Events, activityEvent =>
+            activityEvent.Name == "microsoft.chat.response" &&
+            activityEvent.Tags.Any(tag =>
+                tag.Key == "capability_frame.audit.response_json" &&
+                (string?)tag.Value == """{"textLength":0}"""));
+    }
+
+    private static MicrosoftChatClientAuditRecord CreateAuditRecord()
+    {
+        return new MicrosoftChatClientAuditRecord(
+            "audit_session",
+            "frame_1",
+            "echo",
+            "work_1",
+            "EchoWork",
+            WorkflowAuditMode.AgentExecutionTrace,
+            """{"messages":[]}""",
+            """{"textLength":0}""",
+            SensitiveDataIncluded: false,
+            DateTimeOffset.Parse("2026-07-06T00:00:00Z"));
     }
 
     private sealed class StubChatClient : IChatClient

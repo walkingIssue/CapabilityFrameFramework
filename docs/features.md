@@ -182,6 +182,18 @@ Microsoft chat client per tenant/workflow/session policy and attach middleware,
 OpenTelemetry, or audit sinks only for `AgentExecutionTrace` and
 `DebugStepThrough`.
 
+Audit sink implementations:
+
+- `InMemoryMicrosoftChatClientAuditSink` stores records for tests, demos, and
+  host-managed read APIs.
+- `CompositeMicrosoftChatClientAuditSink` fans out a record to multiple sinks,
+  for example durable storage plus telemetry.
+- `ActivitySourceMicrosoftChatClientAuditSink` emits a client activity named
+  `capability_frame.microsoft.chat` with frame/session/work-item correlation
+  tags. Payload JSON is opt-in through
+  `MicrosoftChatClientActivityAuditSinkOptions.IncludeJsonPayloads`; by default
+  the sink emits correlation and mode metadata only.
+
 ## SQL Server Store
 
 `CapabilityFrame.Framework.SqlServer` adds:

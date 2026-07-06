@@ -219,6 +219,13 @@ Frontend display suggestion:
 For privacy, do not assume prompts/responses are always present. In redacted
 mode, text fields are `null` and length/metadata fields may still be present.
 
+Backend hosts can persist these records with `InMemoryMicrosoftChatClientAuditSink`
+or a custom sink, fan out with `CompositeMicrosoftChatClientAuditSink`, and emit
+OpenTelemetry-compatible activities through
+`ActivitySourceMicrosoftChatClientAuditSink`. The ActivitySource sink adds
+session/frame/work-item correlation tags and only includes request/response JSON
+when `MicrosoftChatClientActivityAuditSinkOptions.IncludeJsonPayloads` is set.
+
 ## Visual Layout Suggestion
 
 For workflow authoring/debug mode:
@@ -243,12 +250,29 @@ Current framework changes are in:
 - `CapabilityFrame.Framework.Microsoft`
 - `CapabilityFrame.Framework.Authoring`
 
+The workflow-studio API currently accepts `auditMode` on:
+
+- `POST /sessions`
+- `POST /local-deployments/{deploymentId}/sessions`
+
+Accepted values:
+
+- `ResultGraphOnly`
+- `AgentExecutionTrace`
+- `DebugStepThrough`
+- aliases: `letitrip`, `audit`, `debug`
+
+Session responses return the persisted `auditMode`, and `status` can now surface
+`DebugPaused` when a compiled debug hook pauses the runtime.
+
+Continue a paused run with:
+
+- `POST /sessions/{sessionId}/continue?maxTurns=1`
+- `POST /local-deployments/{deploymentId}/sessions/{sessionId}/continue?maxTurns=1`
+
 The workflow-studio API still needs endpoint/DTO surfacing for:
 
-- starting sessions with `auditMode`
-- returning `DebugPaused`
 - exposing read-model patches where `key.name == "debug.json_dumps"`
-- continuing a paused run
 - optionally listing Microsoft chat audit records by session
 
 The UI should be written so these fields can be passed through without

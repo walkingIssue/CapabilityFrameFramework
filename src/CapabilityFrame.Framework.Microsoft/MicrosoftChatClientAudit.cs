@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using CapabilityFrame.Framework.Abstractions.Sessions;
 using CapabilityFrame.Framework.Runtime.Actors;
@@ -37,6 +38,124 @@ public sealed class InMemoryMicrosoftChatClientAuditSink : IMicrosoftChatClientA
         cancellationToken.ThrowIfCancellationRequested();
         _records.Add(record);
         return ValueTask.CompletedTask;
+    }
+}
+
+public sealed class CompositeMicrosoftChatClientAuditSink : IMicrosoftChatClientAuditSink
+{
+    private readonly IReadOnlyList<IMicrosoftChatClientAuditSink> _sinks;
+
+    public CompositeMicrosoftChatClientAuditSink(params IMicrosoftChatClientAuditSink[] sinks)
+        : this((IReadOnlyList<IMicrosoftChatClientAuditSink>)sinks)
+    {
+    }
+
+    public CompositeMicrosoftChatClientAuditSink(IReadOnlyList<IMicrosoftChatClientAuditSink> sinks)
+    {
+        ArgumentNullException.ThrowIfNull(sinks);
+        _sinks = sinks.Where(sink => sink is not null).ToArray();
+    }
+
+    public async ValueTask RecordAsync(
+        MicrosoftChatClientAuditRecord record,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        foreach (var sink in _sinks)
+        {
+            await sink.RecordAsync(record, cancellationToken);
+        }
+    }
+}
+
+public sealed record MicrosoftChatClientActivityAuditSinkOptions(
+    string ActivityName = "capability_frame.microsoft.chat",
+    bool IncludeJsonPayloads = false);
+
+public sealed class ActivitySourceMicrosoftChatClientAuditSink : IMicrosoftChatClientAuditSink, IDisposable
+{
+    public const string DefaultSourceName = "CapabilityFrame.Framework.Microsoft";
+
+    private readonly ActivitySource _activitySource;
+    private readonly MicrosoftChatClientActivityAuditSinkOptions _options;
+    private readonly bool _ownsActivitySource;
+
+    public ActivitySourceMicrosoftChatClientAuditSink()
+        : this(
+            new ActivitySource(DefaultSourceName),
+            new MicrosoftChatClientActivityAuditSinkOptions(),
+            ownsActivitySource: true)
+    {
+    }
+
+    public ActivitySourceMicrosoftChatClientAuditSink(
+        ActivitySource activitySource,
+        MicrosoftChatClientActivityAuditSinkOptions? options = null)
+        : this(activitySource, options ?? new MicrosoftChatClientActivityAuditSinkOptions(), ownsActivitySource: false)
+    {
+    }
+
+    private ActivitySourceMicrosoftChatClientAuditSink(
+        ActivitySource activitySource,
+        MicrosoftChatClientActivityAuditSinkOptions options,
+        bool ownsActivitySource)
+    {
+        _activitySource = activitySource ?? throw new ArgumentNullException(nameof(activitySource));
+        _options = options ?? throw new ArgumentNullException(nameof(options));
+        _ownsActivitySource = ownsActivitySource;
+    }
+
+    public ValueTask RecordAsync(
+        MicrosoftChatClientAuditRecord record,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var activity = _activitySource.StartActivity(_options.ActivityName, ActivityKind.Client);
+        if (activity is null)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        activity.SetTag("gen_ai.system", "microsoft.extensions.ai");
+        activity.SetTag("gen_ai.operation.name", "chat");
+        activity.SetTag("capability_frame.session.id", record.SessionId);
+        activity.SetTag("capability_frame.frame.id", record.FrameId);
+        activity.SetTag("capability_frame.frame.definition_id", record.FrameDefinitionId);
+        activity.SetTag("capability_frame.work_item.id", record.WorkItemId);
+        activity.SetTag("capability_frame.work_item.kind", record.WorkItemKind);
+        activity.SetTag("capability_frame.audit.mode", record.AuditMode.ToString());
+        activity.SetTag("capability_frame.audit.sensitive_data_included", record.SensitiveDataIncluded);
+        activity.SetTag("capability_frame.audit.created_at", record.CreatedAt.ToString("O"));
+
+        activity.AddEvent(new ActivityEvent(
+            "microsoft.chat.request",
+            tags: BuildPayloadTags("request_json", record.RequestJson)));
+        activity.AddEvent(new ActivityEvent(
+            "microsoft.chat.response",
+            tags: BuildPayloadTags("response_json", record.ResponseJson)));
+        return ValueTask.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        if (_ownsActivitySource)
+        {
+            _activitySource.Dispose();
+        }
+    }
+
+    private ActivityTagsCollection BuildPayloadTags(string key, string value)
+    {
+        var tags = new ActivityTagsCollection
+        {
+            ["capability_frame.audit.payload_included"] = _options.IncludeJsonPayloads
+        };
+        if (_options.IncludeJsonPayloads)
+        {
+            tags[$"capability_frame.audit.{key}"] = value;
+        }
+
+        return tags;
     }
 }
 
