@@ -56,11 +56,22 @@ scheduled work-item dependencies satisfy the join policy. If open work exists
 but all open work is dependency-blocked, the runtime returns
 `RuntimeRunStatus.WaitingForDependencies`.
 
+`reductionMode` controls whether a validated artifact mutates canonical state
+immediately:
+
+- `Immediate` is the default and preserves the normal frame lifecycle:
+  validated artifact, reducer, graph/events/work mutations, flow.
+- `DeferredToBarrier` stores and traces the validated artifact, marks the lane
+  frame as `Deferred`, closes the lane work item, and skips the frame reducer.
+  A downstream join work item can depend on those lanes and receive their
+  accepted artifacts through `FrameExecutionContext.ParallelGroup`.
+
 This is a safe scheduling frontier, not a domain workflow engine. The current
 implementation preserves one serialized reducer/state-mutation path. Hosts can
 use `RunReadyBatchAsync(...)` to process the current ready frontier and render
-parallel lanes, then add true concurrent actor dispatch only when merge and
-conflict semantics are explicit for the host.
+parallel lanes. Barrier fan-in lets applications collect lane artifacts and
+commit one canonical reducer result before they need full streaming merge and
+conflict semantics.
 
 YAML modules can seed scheduled work through `deployment.workItems`:
 
@@ -72,20 +83,25 @@ deployment:
       goal: Collect the first independent lane.
       schedule:
         groupId: intake
+        epochId: epoch_1
         laneId: lane_a
         executionKind: Background
+        reductionMode: DeferredToBarrier
     - id: collect_b
       workItemKind: EchoWork
       goal: Collect the second independent lane.
       schedule:
         groupId: intake
+        epochId: epoch_1
         laneId: lane_b
         executionKind: Background
+        reductionMode: DeferredToBarrier
     - id: synthesize
       workItemKind: EchoWork
       goal: Join the independent lanes.
       schedule:
         groupId: intake
+        epochId: epoch_1
         laneId: synthesis
         dependsOnWorkItemIds:
           - collect_a

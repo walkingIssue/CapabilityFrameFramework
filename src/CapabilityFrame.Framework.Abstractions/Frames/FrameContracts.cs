@@ -31,6 +31,7 @@ public enum FrameStatus
     InteractionPresented,
     UserSubmitted,
     Reduced,
+    Deferred,
     Closed,
     Rejected,
     Superseded,
@@ -141,7 +142,22 @@ public sealed record FrameExecutionContext(
     FrameworkSession Session,
     WorkItem WorkItem,
     GraphSnapshot Graph,
-    IReadOnlyList<WorkItem> OpenWorkItems);
+    IReadOnlyList<WorkItem> OpenWorkItems,
+    ParallelGroupContext? ParallelGroup = null);
+
+public sealed record ParallelGroupContext(
+    string? GroupId,
+    string? EpochId,
+    WorkItemJoinPolicy JoinPolicy,
+    int? DependencyQuorum,
+    IReadOnlyList<ParallelLaneResult> LaneResults);
+
+public sealed record ParallelLaneResult(
+    WorkItem WorkItem,
+    CapabilityFrameEnvelope Frame,
+    ModelArtifact Artifact,
+    string? LaneId,
+    string? ParentWorkItemId);
 
 public sealed record FrameReductionContext(
     FrameworkSession Session,

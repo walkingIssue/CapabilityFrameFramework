@@ -18,7 +18,7 @@ public sealed record WorkItem(
 public sealed record WorkItemSchedule
 {
     public WorkItemSchedule()
-        : this(null, null, [], WorkItemExecutionKind.Foreground, WorkItemJoinPolicy.All, null)
+        : this(null, null, [], WorkItemExecutionKind.Foreground, WorkItemJoinPolicy.All, null, null, null, WorkItemReductionMode.Immediate)
     {
     }
 
@@ -28,7 +28,10 @@ public sealed record WorkItemSchedule
         IReadOnlyList<string>? dependsOnWorkItemIds = null,
         WorkItemExecutionKind executionKind = WorkItemExecutionKind.Foreground,
         WorkItemJoinPolicy joinPolicy = WorkItemJoinPolicy.All,
-        int? dependencyQuorum = null)
+        int? dependencyQuorum = null,
+        string? epochId = null,
+        string? parentWorkItemId = null,
+        WorkItemReductionMode reductionMode = WorkItemReductionMode.Immediate)
     {
         GroupId = groupId;
         LaneId = laneId;
@@ -36,6 +39,9 @@ public sealed record WorkItemSchedule
         ExecutionKind = executionKind;
         JoinPolicy = joinPolicy;
         DependencyQuorum = dependencyQuorum;
+        EpochId = epochId;
+        ParentWorkItemId = parentWorkItemId;
+        ReductionMode = reductionMode;
     }
 
     public string? GroupId { get; init; }
@@ -44,6 +50,9 @@ public sealed record WorkItemSchedule
     public WorkItemExecutionKind ExecutionKind { get; init; }
     public WorkItemJoinPolicy JoinPolicy { get; init; }
     public int? DependencyQuorum { get; init; }
+    public string? EpochId { get; init; }
+    public string? ParentWorkItemId { get; init; }
+    public WorkItemReductionMode ReductionMode { get; init; }
 }
 
 public enum WorkItemExecutionKind
@@ -58,6 +67,12 @@ public enum WorkItemJoinPolicy
     All,
     Any,
     Quorum
+}
+
+public enum WorkItemReductionMode
+{
+    Immediate,
+    DeferredToBarrier
 }
 
 public enum WorkItemStatus

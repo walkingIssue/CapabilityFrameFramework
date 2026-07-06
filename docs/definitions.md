@@ -41,6 +41,14 @@ satisfied. The runtime can execute a bounded ready frontier without exposing the
 full session object to a frame. Canonical graph mutation still flows through
 validated artifacts, reducers, and flow rules.
 
+### Deferred Barrier
+
+A parallel fan-in policy where lane frames validate and store artifacts but do
+not run their reducers. The lane work items close, a join work item waits for
+the configured dependency policy, and the join frame receives the lane artifacts
+through `ParallelGroupContext`. The join reducer then commits the canonical
+graph mutation.
+
 ### Capability Frame
 
 The execution boundary for one active actor. A frame binds a work item to:

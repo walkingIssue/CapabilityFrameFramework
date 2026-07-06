@@ -1244,7 +1244,10 @@ public sealed class CapabilityModuleYamlCompiler
             ReadStringSequence(schedule, "dependsOnWorkItemIds", diagnostics, sourcePath),
             ReadEnum(schedule, "executionKind", WorkItemExecutionKind.Foreground, diagnostics, sourcePath),
             ReadEnum(schedule, "joinPolicy", WorkItemJoinPolicy.All, diagnostics, sourcePath),
-            ReadPositiveInt(schedule, "dependencyQuorum", diagnostics, sourcePath));
+            ReadPositiveInt(schedule, "dependencyQuorum", diagnostics, sourcePath),
+            ReadOptionalScalar(schedule, "epochId"),
+            ReadOptionalScalar(schedule, "parentWorkItemId"),
+            ReadEnum(schedule, "reductionMode", WorkItemReductionMode.Immediate, diagnostics, sourcePath));
     }
 
     private static IReadOnlyList<ICapabilityFrameDefinition> InstantiateFrameDefinitions(

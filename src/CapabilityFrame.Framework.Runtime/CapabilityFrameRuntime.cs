@@ -570,7 +570,8 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             state.Session,
             activeWorkItem,
             state.Graph,
-            state.WorkItems.Where(work => work.Status == WorkItemStatus.Open).ToArray()));
+            state.WorkItems.Where(work => work.Status == WorkItemStatus.Open).ToArray(),
+            CreateParallelGroupContext(state, activeWorkItem)));
         var prompt = invoker.BuildPrompt(localContext);
         frame = frame with
         {
@@ -685,6 +686,60 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         ReplaceFrame(state, frame);
 
         await DispatchRuntimeHooksAsync(RuntimeHookPhase.AfterArtifactValidated, RuntimeHookAccess.ProposeDirectives, state, frame, activeWorkItem, artifact, null, null, null, cancellationToken);
+
+        if (activeWorkItem.Schedule?.ReductionMode == WorkItemReductionMode.DeferredToBarrier)
+        {
+            var deferredFrame = frame with
+            {
+                Status = FrameStatus.Deferred,
+                ClosedAt = DateTimeOffset.UtcNow
+            };
+            ReplaceFrame(state, deferredFrame);
+            var deferredWorkItem = activeWorkItem with
+            {
+                Status = WorkItemStatus.Closed,
+                UpdatedAt = DateTimeOffset.UtcNow,
+                ClosedAt = DateTimeOffset.UtcNow
+            };
+            state.ReplaceWorkItem(deferredWorkItem);
+
+            await AppendTraceAsync(
+                state,
+                new TraceRecord(
+                    $"trace_{state.Trace.Count + 1}",
+                    state.Session.Id,
+                    state.Session.Revision,
+                    new TraceSubject(TraceSubjectKind.ModelArtifact, artifact.Id),
+                    TraceAction.Validated,
+                    $"{definition.Id} accepted deferred lane artifact.",
+                    [new TraceSubject(TraceSubjectKind.CapabilityFrame, frame.Id)],
+                    MergeTraceAttributes(actorResult.TraceAttributes, WorkItemTraceAttributes(
+                        definition,
+                        actor,
+                        activeWorkItem,
+                        new Dictionary<string, string>
+                        {
+                            ["reductionMode"] = WorkItemReductionMode.DeferredToBarrier.ToString()
+                        })),
+                    DateTimeOffset.UtcNow),
+                deferredFrame,
+                deferredWorkItem,
+                artifact,
+                null,
+                null,
+                cancellationToken);
+            await RefreshReadModelsAsync(state, cancellationToken);
+            await DispatchRuntimeHooksAsync(RuntimeHookPhase.AfterTraceCommitted, RuntimeHookAccess.ReadOnly, state, deferredFrame, deferredWorkItem, artifact, null, null, null, cancellationToken);
+            _store.Save(state);
+
+            if (state.ConsumeDebugPauseRequest())
+            {
+                return RuntimeRunStatus.DebugPaused;
+            }
+
+            return RuntimeRunStatus.NoOpenWork;
+        }
+
         await DispatchRuntimeHooksAsync(RuntimeHookPhase.BeforeReduction, RuntimeHookAccess.ReadOnly, state, frame, activeWorkItem, artifact, null, null, null, cancellationToken);
 
         var reductionContext = new FrameReductionContext(
@@ -721,12 +776,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
                 TraceAction.Reduced,
                 $"{definition.Id} reduced actor output.",
                 [new TraceSubject(TraceSubjectKind.ModelArtifact, artifact.Id)],
-                MergeTraceAttributes(actorResult.TraceAttributes, new Dictionary<string, string>
-                {
-                    ["actor"] = definition.Actor.ToString(),
-                    ["actorId"] = actor.Id,
-                    ["workItemKind"] = activeWorkItem.Kind
-                }),
+                MergeTraceAttributes(actorResult.TraceAttributes, WorkItemTraceAttributes(definition, actor, activeWorkItem)),
                 DateTimeOffset.UtcNow),
             frame,
             closedWorkItem,
@@ -795,6 +845,65 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             .Where(edge => nodeIds.Contains(edge.FromNodeId) && nodeIds.Contains(edge.ToNodeId))
             .ToArray();
         return new GraphSnapshot(graph.SessionId, graph.Revision, nodes, edges);
+    }
+
+    private static ParallelGroupContext? CreateParallelGroupContext(
+        RuntimeSessionState state,
+        WorkItem workItem)
+    {
+        var schedule = workItem.Schedule;
+        var dependencyIds = schedule?.DependsOnWorkItemIds ?? [];
+        if (dependencyIds.Count == 0)
+        {
+            return null;
+        }
+
+        var laneResults = new List<ParallelLaneResult>();
+        foreach (var dependencyId in dependencyIds)
+        {
+            var laneWorkItem = state.WorkItems.SingleOrDefault(candidate =>
+                string.Equals(candidate.Id, dependencyId, StringComparison.Ordinal));
+            if (laneWorkItem is null)
+            {
+                continue;
+            }
+
+            var laneFrame = state.Frames
+                .Where(frame => string.Equals(frame.WorkItemId, laneWorkItem.Id, StringComparison.Ordinal))
+                .OrderByDescending(frame => frame.CreatedAt)
+                .FirstOrDefault();
+            if (laneFrame is null)
+            {
+                continue;
+            }
+
+            var laneArtifact = state.Artifacts
+                .Where(artifact =>
+                    string.Equals(artifact.FrameId, laneFrame.Id, StringComparison.Ordinal) &&
+                    artifact.ValidationStatus == ArtifactValidationStatus.Accepted)
+                .OrderByDescending(artifact => artifact.CreatedAt)
+                .FirstOrDefault();
+            if (laneArtifact is null)
+            {
+                continue;
+            }
+
+            laneResults.Add(new ParallelLaneResult(
+                laneWorkItem,
+                laneFrame,
+                laneArtifact,
+                laneWorkItem.Schedule?.LaneId,
+                laneWorkItem.Schedule?.ParentWorkItemId));
+        }
+
+        return laneResults.Count == 0
+            ? null
+            : new ParallelGroupContext(
+                schedule?.GroupId,
+                schedule?.EpochId,
+                schedule?.JoinPolicy ?? WorkItemJoinPolicy.All,
+                schedule?.DependencyQuorum,
+                laneResults);
     }
 
     private async ValueTask<OutputValidationResult> ValidateOutputAsync(
@@ -1142,6 +1251,52 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         }
 
         return merged;
+    }
+
+    private static IReadOnlyDictionary<string, string> WorkItemTraceAttributes(
+        ICapabilityFrameDefinition definition,
+        IFrameActor actor,
+        WorkItem workItem,
+        IReadOnlyDictionary<string, string>? additional = null)
+    {
+        var attributes = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["actor"] = definition.Actor.ToString(),
+            ["actorId"] = actor.Id,
+            ["workItemKind"] = workItem.Kind
+        };
+        var schedule = workItem.Schedule;
+        if (schedule is not null)
+        {
+            AddIfPresent(attributes, "groupId", schedule.GroupId);
+            AddIfPresent(attributes, "epochId", schedule.EpochId);
+            AddIfPresent(attributes, "laneId", schedule.LaneId);
+            AddIfPresent(attributes, "parentWorkItemId", schedule.ParentWorkItemId);
+            attributes["executionKind"] = schedule.ExecutionKind.ToString();
+            attributes["joinPolicy"] = schedule.JoinPolicy.ToString();
+            attributes["reductionMode"] = schedule.ReductionMode.ToString();
+        }
+
+        if (additional is not null)
+        {
+            foreach (var pair in additional)
+            {
+                attributes[pair.Key] = pair.Value;
+            }
+        }
+
+        return attributes;
+    }
+
+    private static void AddIfPresent(
+        Dictionary<string, string> attributes,
+        string key,
+        string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            attributes[key] = value;
+        }
     }
 
     private static string ImplementationType(IFrameActor actor)
