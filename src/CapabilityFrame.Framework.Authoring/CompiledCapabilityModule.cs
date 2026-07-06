@@ -5,6 +5,7 @@ using CapabilityFrame.Framework.Abstractions.Hooks;
 using CapabilityFrame.Framework.Abstractions.ReadModels;
 using CapabilityFrame.Framework.Abstractions.Tracing;
 using CapabilityFrame.Framework.Abstractions.Validation;
+using CapabilityFrame.Framework.Abstractions.WorkItems;
 using CapabilityFrame.Framework.Runtime.Actors;
 using CapabilityFrame.Framework.Runtime.Builder;
 using CapabilityFrame.Framework.Runtime.Interactions;
@@ -34,7 +35,78 @@ public sealed record CompiledDefinitionBundle(
 public sealed record CompiledDeploymentDefinition(
     string? EntryFrameId,
     string? EntryWorkItemKind,
-    string? EntryGoal);
+    string? EntryGoal,
+    IReadOnlyList<CompiledDeploymentWorkItemDefinition> InitialWorkItems)
+{
+    public CompiledDeploymentDefinition(
+        string? entryFrameId,
+        string? entryWorkItemKind,
+        string? entryGoal)
+        : this(entryFrameId, entryWorkItemKind, entryGoal, [])
+    {
+    }
+
+    public IReadOnlyList<WorkItem> CreateInitialWorkItems(
+        string sessionId,
+        int createdAtRevision = 1,
+        DateTimeOffset? createdAt = null)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            throw new ArgumentException("Session id is required.", nameof(sessionId));
+        }
+
+        var now = createdAt ?? DateTimeOffset.UtcNow;
+        if (InitialWorkItems.Count == 0)
+        {
+            if (string.IsNullOrWhiteSpace(EntryWorkItemKind))
+            {
+                return [];
+            }
+
+            return
+            [
+                new WorkItem(
+                    "work_entry",
+                    sessionId,
+                    EntryWorkItemKind,
+                    WorkItemStatus.Open,
+                    EntryGoal ?? $"Run {EntryWorkItemKind}.",
+                    createdAtRevision,
+                    [],
+                    null,
+                    null,
+                    now,
+                    null,
+                    null)
+            ];
+        }
+
+        return InitialWorkItems
+            .Select((work, index) => new WorkItem(
+                work.Id,
+                sessionId,
+                work.WorkItemKind,
+                WorkItemStatus.Open,
+                work.Goal,
+                createdAtRevision,
+                work.DependsOnNodeIds,
+                null,
+                null,
+                now.AddTicks(index),
+                null,
+                null,
+                work.Schedule))
+            .ToArray();
+    }
+}
+
+public sealed record CompiledDeploymentWorkItemDefinition(
+    string Id,
+    string WorkItemKind,
+    string Goal,
+    IReadOnlyList<string> DependsOnNodeIds,
+    WorkItemSchedule? Schedule);
 
 public sealed record CompiledInteractionPrimitiveDefinition(
     string Name,

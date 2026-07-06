@@ -8,6 +8,7 @@ using CapabilityFrame.Framework.Abstractions.Hooks;
 using CapabilityFrame.Framework.Abstractions.ReadModels;
 using CapabilityFrame.Framework.Abstractions.Tracing;
 using CapabilityFrame.Framework.Abstractions.Validation;
+using CapabilityFrame.Framework.Abstractions.WorkItems;
 using CapabilityFrame.Framework.Runtime.Actors;
 using CapabilityFrame.Framework.Runtime.Interactions;
 using YamlDotNet.RepresentationModel;
@@ -1027,17 +1028,54 @@ public sealed class CapabilityModuleYamlCompiler
         var entryFrameId = ReadOptionalScalar(deployment, "entryFrameId");
         var entryWorkItemKind = ReadOptionalScalar(deployment, "entryWorkItemKind");
         var entryGoal = ReadOptionalScalar(deployment, "entryGoal");
-        if (string.IsNullOrWhiteSpace(entryFrameId) && string.IsNullOrWhiteSpace(entryWorkItemKind))
+        var initialWorkItems = ReadDeploymentWorkItems(deployment, diagnostics, sourcePath);
+        if (string.IsNullOrWhiteSpace(entryFrameId) &&
+            string.IsNullOrWhiteSpace(entryWorkItemKind) &&
+            initialWorkItems.Count == 0)
         {
             diagnostics.Add(Error(
                 "deployment_entry_missing",
-                "'deployment' must declare 'entryFrameId' or 'entryWorkItemKind'.",
+                "'deployment' must declare 'entryFrameId', 'entryWorkItemKind', or 'workItems'.",
                 sourcePath,
                 node));
-            return new CompiledDeploymentDefinition(null, null, entryGoal);
+            return new CompiledDeploymentDefinition(null, null, entryGoal, initialWorkItems);
         }
 
         var frames = InstantiateFrameDefinitions(frameTypes, diagnostics, sourcePath);
+        foreach (var workItem in initialWorkItems)
+        {
+            var registeredFrame = frames.Any(frame =>
+                    string.Equals(frame.WorkItemKind, workItem.WorkItemKind, StringComparison.Ordinal)) ||
+                frameComponents.Any(frame =>
+                    string.Equals(frame.WorkItemKind, workItem.WorkItemKind, StringComparison.Ordinal));
+            if (!registeredFrame)
+            {
+                diagnostics.Add(Error(
+                    "deployment_work_item_kind_not_found",
+                    $"Deployment work item '{workItem.Id}' kind '{workItem.WorkItemKind}' does not match a registered frame WorkItemKind.",
+                    sourcePath,
+                    node));
+            }
+        }
+
+        var initialWorkItemIds = initialWorkItems
+            .Select(workItem => workItem.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var workItem in initialWorkItems)
+        {
+            var missing = workItem.Schedule?.DependsOnWorkItemIds
+                .Where(id => !initialWorkItemIds.Contains(id))
+                .ToArray() ?? [];
+            foreach (var missingDependency in missing)
+            {
+                diagnostics.Add(Error(
+                    "deployment_work_item_dependency_not_found",
+                    $"Deployment work item '{workItem.Id}' depends on unknown work item '{missingDependency}'.",
+                    sourcePath,
+                    node));
+            }
+        }
+
         var frameById = string.IsNullOrWhiteSpace(entryFrameId)
             ? null
             : frames.FirstOrDefault(frame => string.Equals(frame.Id, entryFrameId, StringComparison.Ordinal));
@@ -1117,7 +1155,96 @@ public sealed class CapabilityModuleYamlCompiler
         return new CompiledDeploymentDefinition(
             string.IsNullOrWhiteSpace(entryFrameId) ? null : entryFrameId,
             string.IsNullOrWhiteSpace(entryWorkItemKind) ? null : entryWorkItemKind,
-            string.IsNullOrWhiteSpace(entryGoal) ? null : entryGoal);
+            string.IsNullOrWhiteSpace(entryGoal) ? null : entryGoal,
+            initialWorkItems);
+    }
+
+    private static IReadOnlyList<CompiledDeploymentWorkItemDefinition> ReadDeploymentWorkItems(
+        YamlMappingNode deployment,
+        List<DefinitionDiagnostic> diagnostics,
+        string sourcePath)
+    {
+        if (!TryGet(deployment, "workItems", out var node))
+        {
+            return [];
+        }
+
+        if (node is not YamlSequenceNode sequence)
+        {
+            diagnostics.Add(Error("deployment_work_items_not_sequence", "'deployment.workItems' must be a sequence.", sourcePath, node));
+            return [];
+        }
+
+        var workItems = new List<CompiledDeploymentWorkItemDefinition>();
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var child in sequence.Children)
+        {
+            if (child is not YamlMappingNode mapping)
+            {
+                diagnostics.Add(Error("deployment_work_item_not_mapping", "Deployment work items must be mappings.", sourcePath, child));
+                continue;
+            }
+
+            if (!TryGetScalar(mapping, "id", out var id))
+            {
+                diagnostics.Add(Error("deployment_work_item_id_missing", "Deployment work items must declare 'id'.", sourcePath, child));
+                continue;
+            }
+
+            if (!ids.Add(id))
+            {
+                diagnostics.Add(Error("deployment_work_item_duplicate", $"Deployment work item '{id}' is declared more than once.", sourcePath, child));
+                continue;
+            }
+
+            var workItemKind = ReadOptionalScalar(mapping, "workItemKind") ?? ReadOptionalScalar(mapping, "kind");
+            if (string.IsNullOrWhiteSpace(workItemKind))
+            {
+                diagnostics.Add(Error("deployment_work_item_kind_missing", $"Deployment work item '{id}' must declare 'workItemKind' or 'kind'.", sourcePath, child));
+                continue;
+            }
+
+            var goal = ReadOptionalScalar(mapping, "goal");
+            if (string.IsNullOrWhiteSpace(goal))
+            {
+                diagnostics.Add(Error("deployment_work_item_goal_missing", $"Deployment work item '{id}' must declare 'goal'.", sourcePath, child));
+                continue;
+            }
+
+            workItems.Add(new CompiledDeploymentWorkItemDefinition(
+                id,
+                workItemKind,
+                goal,
+                ReadStringSequence(mapping, "dependsOnNodeIds", diagnostics, sourcePath),
+                ReadWorkItemSchedule(mapping, diagnostics, sourcePath)));
+        }
+
+        return workItems;
+    }
+
+    private static WorkItemSchedule? ReadWorkItemSchedule(
+        YamlMappingNode workItem,
+        List<DefinitionDiagnostic> diagnostics,
+        string sourcePath)
+    {
+        if (!TryGet(workItem, "schedule", out var node))
+        {
+            return null;
+        }
+
+        if (node is not YamlMappingNode schedule)
+        {
+            diagnostics.Add(Error("deployment_work_item_schedule_not_mapping", "'schedule' must be a mapping.", sourcePath, node));
+            return null;
+        }
+
+        return new WorkItemSchedule(
+            ReadOptionalScalar(schedule, "groupId"),
+            ReadOptionalScalar(schedule, "laneId"),
+            ReadStringSequence(schedule, "dependsOnWorkItemIds", diagnostics, sourcePath),
+            ReadEnum(schedule, "executionKind", WorkItemExecutionKind.Foreground, diagnostics, sourcePath),
+            ReadEnum(schedule, "joinPolicy", WorkItemJoinPolicy.All, diagnostics, sourcePath),
+            ReadPositiveInt(schedule, "dependencyQuorum", diagnostics, sourcePath));
     }
 
     private static IReadOnlyList<ICapabilityFrameDefinition> InstantiateFrameDefinitions(
@@ -1322,6 +1449,27 @@ public sealed class CapabilityModuleYamlCompiler
             bool.TryParse(scalar.Value, out var parsed)
                 ? parsed
                 : defaultValue;
+    }
+
+    private static int? ReadPositiveInt(
+        YamlMappingNode mapping,
+        string key,
+        List<DefinitionDiagnostic> diagnostics,
+        string sourcePath)
+    {
+        var raw = ReadOptionalScalar(mapping, key);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        if (int.TryParse(raw, out var parsed) && parsed > 0)
+        {
+            return parsed;
+        }
+
+        diagnostics.Add(Error("int_value_invalid", $"'{key}' value '{raw}' must be a positive integer.", sourcePath, mapping));
+        return null;
     }
 
     private static bool IsInteractionSpecOutput(string outputType)

@@ -1,3 +1,4 @@
+using CapabilityFrame.Framework.Authoring;
 using CapabilityFrame.Framework.Abstractions.WorkItems;
 using CapabilityFrame.Framework.Runtime;
 using CapabilityFrame.Framework.Runtime.Actors;
@@ -139,6 +140,99 @@ public sealed class WorkItemSchedulingTests
         Assert.All(secondBatch.Snapshot.WorkItems, work => Assert.Equal(WorkItemStatus.Closed, work.Status));
     }
 
+    [Fact]
+    public async Task CompiledYamlDeployment_RunsScheduledParallelWorkflow()
+    {
+        using var temp = new TempDefinitionDirectory();
+        var root = temp.Write("module.yaml", $$"""
+        module:
+          id: scheduled.parallel-smoke
+        frames:
+          - definitionType: {{typeof(EchoFrameDefinition).FullName}}
+        deployment:
+          workItems:
+            - id: collect_accessibility
+              workItemKind: EchoWork
+              goal: Collect accessibility constraints.
+              schedule:
+                groupId: intake
+                laneId: accessibility
+                executionKind: Background
+            - id: collect_timing
+              workItemKind: EchoWork
+              goal: Collect timing constraints.
+              schedule:
+                groupId: intake
+                laneId: timing
+                executionKind: Background
+            - id: synthesize_constraints
+              workItemKind: EchoWork
+              goal: Synthesize the independent constraint lanes.
+              schedule:
+                groupId: intake
+                laneId: synthesis
+                dependsOnWorkItemIds:
+                  - collect_accessibility
+                  - collect_timing
+                joinPolicy: All
+                executionKind: Foreground
+        """);
+
+        var module = new CapabilityModuleYamlCompiler().CompileFile(
+            root,
+            new CapabilityModuleCompilerOptions
+            {
+                Assemblies = [typeof(EchoFrameDefinition).Assembly]
+            });
+        var actor = new ScriptedFrameActor()
+            .Add("EchoWork", new EchoOutput("accessibility lane done"))
+            .Add("EchoWork", new EchoOutput("timing lane done"))
+            .Add("EchoWork", new EchoOutput("synthesis lane done"));
+        var runtime = CapabilityFrameRuntime
+            .CreateBuilder()
+            .UseInMemoryStores()
+            .AddCompiledModule(module)
+            .AddActor(actor)
+            .Build();
+
+        Assert.True(module.IsValid, string.Join(Environment.NewLine, module.Diagnostics.Select(diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")));
+        Assert.Equal(3, module.Deployment.InitialWorkItems.Count);
+        var joinSchedule = module.Deployment.InitialWorkItems[2].Schedule;
+        Assert.NotNull(joinSchedule);
+        Assert.Equal(
+            ["collect_accessibility", "collect_timing"],
+            joinSchedule!.DependsOnWorkItemIds.ToArray());
+
+        await runtime.StartSessionAsync(new StartSessionRequest(
+            "compiled_scheduled_parallel_session",
+            "Run scheduled parallel smoke workflow.",
+            [],
+            [],
+            module.Deployment.CreateInitialWorkItems("compiled_scheduled_parallel_session")));
+
+        var firstBatch = await runtime.RunReadyBatchAsync(
+            "compiled_scheduled_parallel_session",
+            maxDegreeOfParallelism: 8);
+
+        Assert.Equal(RuntimeRunStatus.ReadyBatchCompleted, firstBatch.Status);
+        Assert.Equal(2, firstBatch.TurnsExecuted);
+        Assert.Equal(
+            ["collect_accessibility", "collect_timing"],
+            firstBatch.Snapshot.Frames.Select(frame => frame.WorkItemId).ToArray());
+        Assert.Equal(WorkItemStatus.Open, firstBatch.Snapshot.WorkItems.Single(work => work.Id == "synthesize_constraints").Status);
+
+        var secondBatch = await runtime.RunReadyBatchAsync(
+            "compiled_scheduled_parallel_session",
+            maxDegreeOfParallelism: 8);
+
+        Assert.Equal(RuntimeRunStatus.NoOpenWork, secondBatch.Status);
+        Assert.Equal(1, secondBatch.TurnsExecuted);
+        Assert.Equal(
+            ["collect_accessibility", "collect_timing", "synthesize_constraints"],
+            secondBatch.Snapshot.Frames.Select(frame => frame.WorkItemId).ToArray());
+        Assert.All(secondBatch.Snapshot.WorkItems, work => Assert.Equal(WorkItemStatus.Closed, work.Status));
+    }
+
     private static WorkItem Work(
         string id,
         string sessionId,
@@ -160,5 +254,30 @@ public sealed class WorkItemSchedulingTests
             null,
             null,
             schedule);
+    }
+
+    private sealed class TempDefinitionDirectory : IDisposable
+    {
+        private readonly string _path = Path.Combine(Path.GetTempPath(), $"cf_scheduling_{Guid.NewGuid():N}");
+
+        public TempDefinitionDirectory()
+        {
+            Directory.CreateDirectory(_path);
+        }
+
+        public string Write(string fileName, string content)
+        {
+            var path = Path.Combine(_path, fileName);
+            File.WriteAllText(path, content);
+            return path;
+        }
+
+        public void Dispose()
+        {
+            if (Directory.Exists(_path))
+            {
+                Directory.Delete(_path, recursive: true);
+            }
+        }
     }
 }

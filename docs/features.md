@@ -62,6 +62,41 @@ use `RunReadyBatchAsync(...)` to process the current ready frontier and render
 parallel lanes, then add true concurrent actor dispatch only when merge and
 conflict semantics are explicit for the host.
 
+YAML modules can seed scheduled work through `deployment.workItems`:
+
+```yaml
+deployment:
+  workItems:
+    - id: collect_a
+      workItemKind: EchoWork
+      goal: Collect the first independent lane.
+      schedule:
+        groupId: intake
+        laneId: lane_a
+        executionKind: Background
+    - id: collect_b
+      workItemKind: EchoWork
+      goal: Collect the second independent lane.
+      schedule:
+        groupId: intake
+        laneId: lane_b
+        executionKind: Background
+    - id: synthesize
+      workItemKind: EchoWork
+      goal: Join the independent lanes.
+      schedule:
+        groupId: intake
+        laneId: synthesis
+        dependsOnWorkItemIds:
+          - collect_a
+          - collect_b
+        joinPolicy: All
+```
+
+If a module does not define `deployment.workItems`, the legacy
+`entryFrameId`/`entryWorkItemKind` deployment entry still creates one default
+entry work item.
+
 ## Dependency Injection
 
 .NET applications should be able to configure the framework through
