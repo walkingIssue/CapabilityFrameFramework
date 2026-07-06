@@ -40,6 +40,10 @@ public interface ICapabilityFrameRuntime
         string sessionId,
         int maxTurns = 32,
         CancellationToken cancellationToken = default);
+    ValueTask<RuntimeTurnResult> RunReadyBatchAsync(
+        string sessionId,
+        int maxDegreeOfParallelism = 4,
+        CancellationToken cancellationToken = default);
     ValueTask<RuntimeTurnResult> SubmitInteractionAsync(
         SubmitInteractionRequest request,
         int maxTurns = 32,
@@ -208,6 +212,16 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
                         state.Snapshot());
                 }
 
+                if (state.HasOpenWorkWaitingForDependencies())
+                {
+                    return new RuntimeTurnResult(
+                        RuntimeRunStatus.WaitingForDependencies,
+                        sessionId,
+                        turns,
+                        "Runtime is waiting for work item dependencies.",
+                        state.Snapshot());
+                }
+
                 return new RuntimeTurnResult(
                     RuntimeRunStatus.NoOpenWork,
                     sessionId,
@@ -276,6 +290,80 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             turns,
             $"Stopped after maxTurns={maxTurns}.",
             _store.Snapshot(sessionId));
+    }
+
+    public async ValueTask<RuntimeTurnResult> RunReadyBatchAsync(
+        string sessionId,
+        int maxDegreeOfParallelism = 4,
+        CancellationToken cancellationToken = default)
+    {
+        if (maxDegreeOfParallelism <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxDegreeOfParallelism), "Max degree of parallelism must be greater than zero.");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var state = _store.GetState(sessionId);
+        var readyWork = state.ReadyOpenWorkItems(maxDegreeOfParallelism);
+        if (readyWork.Count == 0)
+        {
+            return RuntimeBlockedState(sessionId, 0, state);
+        }
+
+        foreach (var workItem in readyWork)
+        {
+            if (!Frames.TryResolve(workItem.Kind, out _))
+            {
+                return new RuntimeTurnResult(
+                    RuntimeRunStatus.BlockedNoFrame,
+                    sessionId,
+                    0,
+                    $"No frame is registered for work item kind '{workItem.Kind}'.",
+                    state.Snapshot());
+            }
+        }
+
+        var turns = 0;
+        foreach (var selected in readyWork)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var current = state.WorkItems.SingleOrDefault(work =>
+                string.Equals(work.Id, selected.Id, StringComparison.Ordinal));
+            if (current is null ||
+                current.Status != WorkItemStatus.Open ||
+                !state.IsWorkItemReady(current))
+            {
+                continue;
+            }
+
+            var definition = Frames.Resolve(current.Kind);
+            var executed = await ExecuteOneAsync(state, current, definition, cancellationToken);
+            _store.Save(state);
+            turns++;
+
+            var blocking = BlockingResult(
+                executed,
+                sessionId,
+                turns,
+                current,
+                state);
+            if (blocking is not null)
+            {
+                return blocking;
+            }
+        }
+
+        if (state.ReadyOpenWorkItems(1).Count > 0)
+        {
+            return new RuntimeTurnResult(
+                RuntimeRunStatus.ReadyBatchCompleted,
+                sessionId,
+                turns,
+                $"Executed {turns} ready work item(s); more ready work remains.",
+                state.Snapshot());
+        }
+
+        return RuntimeBlockedState(sessionId, turns, state);
     }
 
     public ValueTask<RuntimeSnapshot> ReadSessionAsync(
@@ -376,6 +464,76 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         await RefreshReadModelsAsync(state, cancellationToken);
         _store.Save(state);
         return await RunUntilBlockedAsync(request.SessionId, maxTurns, cancellationToken);
+    }
+
+    private static RuntimeTurnResult RuntimeBlockedState(
+        string sessionId,
+        int turns,
+        RuntimeSessionState state)
+    {
+        if (state.InteractionSpecs.Any(spec => spec.Status == InteractionSpecStatus.Open))
+        {
+            return new RuntimeTurnResult(
+                RuntimeRunStatus.WaitingForUser,
+                sessionId,
+                turns,
+                "Runtime is waiting for an open user interaction.",
+                state.Snapshot());
+        }
+
+        if (state.HasOpenWorkWaitingForDependencies())
+        {
+            return new RuntimeTurnResult(
+                RuntimeRunStatus.WaitingForDependencies,
+                sessionId,
+                turns,
+                "Runtime is waiting for work item dependencies.",
+                state.Snapshot());
+        }
+
+        return new RuntimeTurnResult(
+            RuntimeRunStatus.NoOpenWork,
+            sessionId,
+            turns,
+            "No open work items remain.",
+            state.Snapshot());
+    }
+
+    private static RuntimeTurnResult? BlockingResult(
+        RuntimeRunStatus executed,
+        string sessionId,
+        int turns,
+        WorkItem workItem,
+        RuntimeSessionState state)
+    {
+        return executed switch
+        {
+            RuntimeRunStatus.DebugPaused => new RuntimeTurnResult(
+                RuntimeRunStatus.DebugPaused,
+                sessionId,
+                turns,
+                "Runtime paused after a debug dump boundary.",
+                state.Snapshot()),
+            RuntimeRunStatus.WaitingForUser => new RuntimeTurnResult(
+                RuntimeRunStatus.WaitingForUser,
+                sessionId,
+                turns,
+                "Runtime stopped at a user interaction boundary.",
+                state.Snapshot()),
+            RuntimeRunStatus.BlockedNoActor => new RuntimeTurnResult(
+                RuntimeRunStatus.BlockedNoActor,
+                sessionId,
+                turns - 1,
+                $"No actor can handle work item '{workItem.Kind}'.",
+                state.Snapshot()),
+            RuntimeRunStatus.ArtifactRejected => new RuntimeTurnResult(
+                RuntimeRunStatus.ArtifactRejected,
+                sessionId,
+                turns,
+                $"Actor output for work item '{workItem.Kind}' failed output validation.",
+                state.Snapshot()),
+            _ => null
+        };
     }
 
     private async ValueTask<RuntimeRunStatus> ExecuteOneAsync(

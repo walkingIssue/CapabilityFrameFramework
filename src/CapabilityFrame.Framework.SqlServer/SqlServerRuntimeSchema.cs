@@ -57,8 +57,12 @@ internal static class SqlServerRuntimeSchema
         SourceFrameId nvarchar(128) NULL,
         CreatedAt datetimeoffset NOT NULL,
         UpdatedAt datetimeoffset NULL,
-        ClosedAt datetimeoffset NULL
+        ClosedAt datetimeoffset NULL,
+        ScheduleJson nvarchar(max) NOT NULL DEFAULT N'{}'
     );
+
+    IF COL_LENGTH(N'dbo.WorkItems', N'ScheduleJson') IS NULL
+        ALTER TABLE dbo.WorkItems ADD ScheduleJson nvarchar(max) NOT NULL CONSTRAINT DF_WorkItems_ScheduleJson DEFAULT N'{}';
 
     IF OBJECT_ID(N'dbo.CapabilityFrames', N'U') IS NULL
     CREATE TABLE dbo.CapabilityFrames (

@@ -29,6 +29,8 @@ public enum RuntimeRunStatus
 {
     NoOpenWork,
     WaitingForUser,
+    WaitingForDependencies,
+    ReadyBatchCompleted,
     BlockedNoFrame,
     BlockedNoActor,
     ArtifactRejected,

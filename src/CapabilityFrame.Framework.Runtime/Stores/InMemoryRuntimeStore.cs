@@ -109,10 +109,71 @@ public sealed class RuntimeSessionState
 
     public WorkItem? NextOpenWorkItem()
     {
+        return ReadyOpenWorkItems(1).FirstOrDefault();
+    }
+
+    public IReadOnlyList<WorkItem> ReadyOpenWorkItems(int maxCount)
+    {
+        if (maxCount <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxCount), "Max count must be greater than zero.");
+        }
+
         return WorkItems
             .Where(work => work.Status == WorkItemStatus.Open)
+            .Where(IsWorkItemReady)
             .OrderBy(work => work.CreatedAt)
-            .FirstOrDefault();
+            .ThenBy(work => work.Schedule?.GroupId)
+            .ThenBy(work => work.Schedule?.LaneId)
+            .Take(maxCount)
+            .ToArray();
+    }
+
+    public bool HasOpenWorkWaitingForDependencies()
+    {
+        return WorkItems.Any(work =>
+            work.Status == WorkItemStatus.Open &&
+            !IsWorkItemReady(work));
+    }
+
+    public bool IsWorkItemReady(WorkItem workItem)
+    {
+        return NodeDependenciesSatisfied(workItem) &&
+            WorkItemDependenciesSatisfied(workItem);
+    }
+
+    private bool NodeDependenciesSatisfied(WorkItem workItem)
+    {
+        if (workItem.DependsOnNodeIds.Count == 0)
+        {
+            return true;
+        }
+
+        var acceptedNodeIds = Nodes
+            .Where(node => node.Status is NodeStatus.Accepted or NodeStatus.Final)
+            .Select(node => node.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        return workItem.DependsOnNodeIds.All(acceptedNodeIds.Contains);
+    }
+
+    private bool WorkItemDependenciesSatisfied(WorkItem workItem)
+    {
+        var dependencyIds = workItem.Schedule?.DependsOnWorkItemIds ?? [];
+        if (dependencyIds.Count == 0)
+        {
+            return true;
+        }
+
+        var closedDependencyCount = dependencyIds.Count(id =>
+            WorkItems.Any(work =>
+                string.Equals(work.Id, id, StringComparison.Ordinal) &&
+                work.Status == WorkItemStatus.Closed));
+        return workItem.Schedule?.JoinPolicy switch
+        {
+            WorkItemJoinPolicy.Any => closedDependencyCount > 0,
+            WorkItemJoinPolicy.Quorum => closedDependencyCount >= Math.Max(1, workItem.Schedule.DependencyQuorum ?? dependencyIds.Count),
+            _ => closedDependencyCount == dependencyIds.Count
+        };
     }
 
     public void ReplaceWorkItem(WorkItem workItem)

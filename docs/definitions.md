@@ -27,6 +27,20 @@ A durable unit of pending work. A work item says that something needs to happen,
 but not necessarily how it will happen. A frame definition claims work items of
 a specific kind.
 
+### Work Item Schedule
+
+Optional scheduling metadata attached to a work item. It can group work, assign
+a lane, declare dependencies on other work items, and state whether the work is
+foreground, background, or long-horizon. The schedule is generic; applications
+decide what those lanes mean in a product surface.
+
+### Ready Frontier
+
+The set of open work items whose graph and work-item dependencies are currently
+satisfied. The runtime can execute a bounded ready frontier without exposing the
+full session object to a frame. Canonical graph mutation still flows through
+validated artifacts, reducers, and flow rules.
+
 ### Capability Frame
 
 The execution boundary for one active actor. A frame binds a work item to:

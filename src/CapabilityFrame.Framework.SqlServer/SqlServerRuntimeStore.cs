@@ -308,9 +308,9 @@ public sealed class SqlServerRuntimeStore : IRuntimeStore
         connection.Execute(
             """
             INSERT INTO dbo.WorkItems
-                (Id, SessionId, Kind, Status, Goal, CreatedAtRevision, DependsOnNodeIdsJson, SourceNodeId, SourceFrameId, CreatedAt, UpdatedAt, ClosedAt)
+                (Id, SessionId, Kind, Status, Goal, CreatedAtRevision, DependsOnNodeIdsJson, SourceNodeId, SourceFrameId, CreatedAt, UpdatedAt, ClosedAt, ScheduleJson)
             VALUES
-                (@Id, @SessionId, @Kind, @Status, @Goal, @CreatedAtRevision, @DependsOnNodeIdsJson, @SourceNodeId, @SourceFrameId, @CreatedAt, @UpdatedAt, @ClosedAt)
+                (@Id, @SessionId, @Kind, @Status, @Goal, @CreatedAtRevision, @DependsOnNodeIdsJson, @SourceNodeId, @SourceFrameId, @CreatedAt, @UpdatedAt, @ClosedAt, @ScheduleJson)
             """,
             new
             {
@@ -325,7 +325,8 @@ public sealed class SqlServerRuntimeStore : IRuntimeStore
                 workItem.SourceFrameId,
                 workItem.CreatedAt,
                 workItem.UpdatedAt,
-                workItem.ClosedAt
+                workItem.ClosedAt,
+                ScheduleJson = ToJson(workItem.Schedule ?? new WorkItemSchedule())
             },
             transaction);
     }
@@ -550,7 +551,8 @@ public sealed class SqlServerRuntimeStore : IRuntimeStore
             row.SourceFrameId,
             row.CreatedAt,
             row.UpdatedAt,
-            row.ClosedAt);
+            row.ClosedAt,
+            FromJson<WorkItemSchedule>(row.ScheduleJson));
     }
 
     private CapabilityFrameEnvelope ToFrame(FrameRow row)
@@ -724,6 +726,7 @@ public sealed class SqlServerRuntimeStore : IRuntimeStore
         public DateTimeOffset CreatedAt { get; init; }
         public DateTimeOffset? UpdatedAt { get; init; }
         public DateTimeOffset? ClosedAt { get; init; }
+        public string ScheduleJson { get; init; } = "{}";
     }
 
     private sealed class FrameRow

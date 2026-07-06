@@ -29,6 +29,9 @@ The current runtime supports a serial loop over injectable stores:
 - `StartSessionAsync(...)` creates a durable session snapshot,
 - `RunUntilBlockedAsync(...)` executes open work items until completion,
   user interaction, an unhandled work item, or a max-turn guard,
+- `RunReadyBatchAsync(...)` executes one dependency-ready frontier of open work
+  items, bounded by a max degree setting, while preserving reducer-owned state
+  mutation,
 - `SubmitInteractionAsync(...)` stores a user submission, reduces it through a
   registered submission reducer, dispatches flow rules, refreshes read models,
   and resumes execution.
@@ -36,6 +39,28 @@ The current runtime supports a serial loop over injectable stores:
 This proves the kernel loop without baking in a product domain. The default
 store remains in-memory for tests; `CapabilityFrame.Framework.SqlServer`
 provides the first durable SQL Server/Azure SQL store.
+
+## Work Item Scheduling
+
+`WorkItemSchedule` adds domain-neutral scheduling metadata to work items:
+
+- `groupId` for grouping related work,
+- `laneId` for UI/runtime lanes,
+- `dependsOnWorkItemIds` for work-item joins,
+- `executionKind` for foreground, background, or long-horizon intent,
+- `joinPolicy` for all/any/quorum dependency readiness.
+
+The runtime treats graph state and work item completion as readiness gates. A
+work item is ready when its required graph nodes are accepted/final and its
+scheduled work-item dependencies satisfy the join policy. If open work exists
+but all open work is dependency-blocked, the runtime returns
+`RuntimeRunStatus.WaitingForDependencies`.
+
+This is a safe scheduling frontier, not a domain workflow engine. The current
+implementation preserves one serialized reducer/state-mutation path. Hosts can
+use `RunReadyBatchAsync(...)` to process the current ready frontier and render
+parallel lanes, then add true concurrent actor dispatch only when merge and
+conflict semantics are explicit for the host.
 
 ## Dependency Injection
 

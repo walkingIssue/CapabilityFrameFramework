@@ -108,6 +108,7 @@ public sealed class ReducerBatchBuilder
         string goal,
         WorkItemStatus status = WorkItemStatus.Open,
         IReadOnlyList<string>? dependsOnNodeIds = null,
+        WorkItemSchedule? schedule = null,
         string? sourceNodeId = null,
         string? sourceFrameId = null,
         DateTimeOffset? createdAt = null)
@@ -130,7 +131,8 @@ public sealed class ReducerBatchBuilder
             SourceFrameId: sourceFrameId,
             CreatedAt: now,
             UpdatedAt: null,
-            ClosedAt: status == WorkItemStatus.Closed ? now : null);
+            ClosedAt: status == WorkItemStatus.Closed ? now : null,
+            Schedule: schedule);
 
         _workItemMutations.Add(new AddWorkItem(workItem));
         return workItem;
