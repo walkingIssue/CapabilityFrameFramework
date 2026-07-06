@@ -65,6 +65,50 @@ public sealed class RuntimeBuilderTests
     }
 
     [Fact]
+    public async Task DecorateActors_WrapsActorsBeforeExecution()
+    {
+        var observedFrames = new List<string>();
+        var actor = new ScriptedFrameActor()
+            .Add("EchoWork", new EchoOutput("hello decorated actor"));
+        var runtime = CapabilityFrameRuntime
+            .CreateBuilder()
+            .UseInMemoryStores()
+            .AddFrame(new EchoFrameDefinition())
+            .AddActor(actor)
+            .DecorateActors(inner => new ObservingFrameActor(inner, context =>
+            {
+                observedFrames.Add(context.InvocationPacket.FrameDefinitionId);
+            }))
+            .Build();
+
+        await runtime.StartSessionAsync(new StartSessionRequest(
+            "session_decorated_actor",
+            "Echo this.",
+            [],
+            [],
+            [
+                new WorkItem(
+                    "work_echo_decorated",
+                    "session_decorated_actor",
+                    "EchoWork",
+                    WorkItemStatus.Open,
+                    "Echo this.",
+                    1,
+                    [],
+                    null,
+                    null,
+                    DateTimeOffset.UtcNow,
+                    null,
+                    null)
+            ]));
+
+        var result = await runtime.RunUntilBlockedAsync("session_decorated_actor");
+
+        Assert.Equal(RuntimeRunStatus.NoOpenWork, result.Status);
+        Assert.Equal(["echo"], observedFrames);
+    }
+
+    [Fact]
     public void Build_RejectsDuplicateExtensionIds()
     {
         var builder = CapabilityFrameRuntime
@@ -204,5 +248,29 @@ public sealed class SmokeReadModelMaterializer : IReadModelMaterializer
                 """{"status":"materialized"}""",
                 context.Trace.Select(trace => trace.Subject).ToArray())
         ]);
+    }
+}
+
+public sealed class ObservingFrameActor : IFrameActor
+{
+    private readonly IFrameActor _inner;
+    private readonly Action<FrameActorContext> _onExecute;
+
+    public ObservingFrameActor(IFrameActor inner, Action<FrameActorContext> onExecute)
+    {
+        _inner = inner;
+        _onExecute = onExecute;
+    }
+
+    public string Id => _inner.Id;
+
+    public bool CanHandle(FrameActorContext context) => _inner.CanHandle(context);
+
+    public ValueTask<FrameActorResult> ExecuteAsync(
+        FrameActorContext context,
+        CancellationToken cancellationToken = default)
+    {
+        _onExecute(context);
+        return _inner.ExecuteAsync(context, cancellationToken);
     }
 }

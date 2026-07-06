@@ -11,9 +11,20 @@ using CapabilityFrame.Framework.Runtime.Execution;
 
 namespace CapabilityFrame.Framework.Runtime.Stores;
 
-internal sealed class InMemoryRuntimeStore
+public interface IRuntimeStore
+{
+    RuntimeStoreMode Mode { get; }
+    FrameworkSession Start(StartSessionRequest request);
+    RuntimeSessionState GetState(string sessionId);
+    RuntimeSnapshot Snapshot(string sessionId);
+    void Save(RuntimeSessionState state);
+}
+
+public sealed class InMemoryRuntimeStore : IRuntimeStore
 {
     private readonly Dictionary<string, RuntimeSessionState> _sessions = new(StringComparer.Ordinal);
+
+    public RuntimeStoreMode Mode => RuntimeStoreMode.InMemory;
 
     public FrameworkSession Start(StartSessionRequest request)
     {
@@ -34,7 +45,8 @@ internal sealed class InMemoryRuntimeStore
             "Active",
             request.InitialUserQuery,
             now,
-            now);
+            now,
+            request.AuditMode);
         _sessions.Add(request.SessionId, new RuntimeSessionState(
             session,
             request.InitialNodes.ToList(),
@@ -54,9 +66,15 @@ internal sealed class InMemoryRuntimeStore
     {
         return GetState(sessionId).Snapshot();
     }
+
+    public void Save(RuntimeSessionState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        _sessions[state.Session.Id] = state;
+    }
 }
 
-internal sealed class RuntimeSessionState
+public sealed class RuntimeSessionState
 {
     public RuntimeSessionState(
         FrameworkSession session,
@@ -81,6 +99,7 @@ internal sealed class RuntimeSessionState
     public List<StateEvent> StateEvents { get; } = [];
     public List<TraceRecord> Trace { get; } = [];
     public List<ReadModelPatch> ReadModelPatches { get; } = [];
+    public bool DebugPauseRequested { get; private set; }
 
     public GraphSnapshot Graph => new(
         Session.Id,
@@ -132,6 +151,18 @@ internal sealed class RuntimeSessionState
             UpdatedAt = now
         };
         return stateEvent;
+    }
+
+    public void RequestDebugPause()
+    {
+        DebugPauseRequested = true;
+    }
+
+    public bool ConsumeDebugPauseRequest()
+    {
+        var requested = DebugPauseRequested;
+        DebugPauseRequested = false;
+        return requested;
     }
 
     public RuntimeSnapshot Snapshot()

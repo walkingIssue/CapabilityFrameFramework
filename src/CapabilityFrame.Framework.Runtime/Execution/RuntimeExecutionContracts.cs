@@ -15,7 +15,8 @@ public sealed record StartSessionRequest(
     string? InitialUserQuery,
     IReadOnlyList<GraphNode> InitialNodes,
     IReadOnlyList<GraphEdge> InitialEdges,
-    IReadOnlyList<WorkItem> InitialWorkItems);
+    IReadOnlyList<WorkItem> InitialWorkItems,
+    WorkflowAuditMode AuditMode = WorkflowAuditMode.ResultGraphOnly);
 
 public sealed record RuntimeTurnResult(
     RuntimeRunStatus Status,
@@ -31,6 +32,7 @@ public enum RuntimeRunStatus
     BlockedNoFrame,
     BlockedNoActor,
     ArtifactRejected,
+    DebugPaused,
     MaxTurnsReached
 }
 

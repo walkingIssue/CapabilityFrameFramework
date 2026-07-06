@@ -8,6 +8,7 @@ using CapabilityFrame.Framework.Core.Validation;
 using CapabilityFrame.Framework.Runtime;
 using CapabilityFrame.Framework.Runtime.Actors;
 using CapabilityFrame.Framework.Runtime.Interactions;
+using CapabilityFrame.Framework.Runtime.Stores;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace CapabilityFrame.Framework.Runtime.Builder;
@@ -15,6 +16,7 @@ namespace CapabilityFrame.Framework.Runtime.Builder;
 public interface ICapabilityFrameBuilder
 {
     ICapabilityFrameBuilder UseInMemoryStores();
+    ICapabilityFrameBuilder UseRuntimeStore(IRuntimeStore store);
     ICapabilityFrameBuilder AddFrame<TFrame>()
         where TFrame : class, ICapabilityFrameDefinition;
     ICapabilityFrameBuilder AddFrame(ICapabilityFrameDefinition frame);
@@ -33,6 +35,7 @@ public interface ICapabilityFrameBuilder
     ICapabilityFrameBuilder AddActor<TActor>()
         where TActor : class, IFrameActor;
     ICapabilityFrameBuilder AddActor(IFrameActor actor);
+    ICapabilityFrameBuilder DecorateActors(Func<IFrameActor, IFrameActor> decorator);
     ICapabilityFrameBuilder AddOutputValidator<TValidator>()
         where TValidator : class, IOutputValidator;
     ICapabilityFrameBuilder AddOutputValidator(IOutputValidator validator);
@@ -56,16 +59,24 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
     private readonly List<Func<IServiceProvider?, IRuntimeHook>> _runtimeHookFactories = [];
     private readonly List<Func<IServiceProvider?, IReadModelMaterializer>> _readModelFactories = [];
     private readonly List<Func<IServiceProvider?, IFrameActor>> _actorFactories = [];
+    private readonly List<Func<IFrameActor, IFrameActor>> _actorDecorators = [];
     private readonly List<Func<IServiceProvider?, IOutputValidator>> _outputValidatorFactories =
     [
         _ => new InteractionSpecOutputValidator()
     ];
     private readonly List<Func<IServiceProvider?, IInteractionSubmissionReducer>> _submissionReducerFactories = [];
-    private bool _storesConfigured;
+    private Func<IServiceProvider?, IRuntimeStore>? _storeFactory;
 
     public ICapabilityFrameBuilder UseInMemoryStores()
     {
-        _storesConfigured = true;
+        _storeFactory = _ => new InMemoryRuntimeStore();
+        return this;
+    }
+
+    public ICapabilityFrameBuilder UseRuntimeStore(IRuntimeStore store)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        _storeFactory = _ => store;
         return this;
     }
 
@@ -153,6 +164,13 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
         return this;
     }
 
+    public ICapabilityFrameBuilder DecorateActors(Func<IFrameActor, IFrameActor> decorator)
+    {
+        ArgumentNullException.ThrowIfNull(decorator);
+        _actorDecorators.Add(decorator);
+        return this;
+    }
+
     public ICapabilityFrameBuilder AddOutputValidator<TValidator>()
         where TValidator : class, IOutputValidator
     {
@@ -190,7 +208,7 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
 
     public ICapabilityFrameRuntime Build(IServiceProvider? serviceProvider = null)
     {
-        if (!_storesConfigured)
+        if (_storeFactory is null)
         {
             throw new InvalidOperationException(
                 "Capability frame runtime stores are not configured. Call UseInMemoryStores() or configure a store package before Build().");
@@ -201,9 +219,12 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
         var traceHooks = _traceHookFactories.Select(factory => factory(serviceProvider)).ToArray();
         var runtimeHooks = _runtimeHookFactories.Select(factory => factory(serviceProvider)).ToArray();
         var readModelMaterializers = _readModelFactories.Select(factory => factory(serviceProvider)).ToArray();
-        var actors = _actorFactories.Select(factory => factory(serviceProvider)).ToArray();
+        var actors = _actorFactories
+            .Select(factory => ApplyActorDecorators(factory(serviceProvider)))
+            .ToArray();
         var outputValidators = _outputValidatorFactories.Select(factory => factory(serviceProvider)).ToArray();
         var submissionReducers = _submissionReducerFactories.Select(factory => factory(serviceProvider)).ToArray();
+        var store = _storeFactory(serviceProvider);
 
         RuntimeRegistrationValidator.Validate(frames, flowRules, traceHooks, runtimeHooks, readModelMaterializers, actors, outputValidators, submissionReducers);
 
@@ -216,7 +237,7 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
             actors,
             outputValidators,
             submissionReducers,
-            RuntimeStoreMode.InMemory);
+            store);
     }
 
     private static T CreateInstance<T>(IServiceProvider? serviceProvider)
@@ -225,5 +246,17 @@ public sealed class CapabilityFrameBuilder : ICapabilityFrameBuilder
         return serviceProvider is null
             ? Activator.CreateInstance<T>()
             : ActivatorUtilities.CreateInstance<T>(serviceProvider);
+    }
+
+    private IFrameActor ApplyActorDecorators(IFrameActor actor)
+    {
+        var decorated = actor;
+        foreach (var decorator in _actorDecorators)
+        {
+            decorated = decorator(decorated);
+            ArgumentNullException.ThrowIfNull(decorated);
+        }
+
+        return decorated;
     }
 }

@@ -40,6 +40,30 @@ The execution boundary for one active actor. A frame binds a work item to:
 
 The model can only act through the capabilities granted by the active frame.
 
+### Frame Component
+
+A declarative authoring unit that can compile into a concrete frame source
+file. A frame component names the frame id, work item kind, actor, prompt
+templates, allowed tools, allowed interaction primitives, output contract, and
+transition policy. It is not a reducer and does not own canonical state
+mutation.
+
+### Tool Component
+
+A declarative authoring unit for a model-callable capability exposed inside a
+frame manifest. A tool component can point at a skill document, MCP binding, or
+typed .NET tool adapter, but the framework still validates that a frame only
+references declared tools.
+
+### Prompt Stack
+
+A layered authoring form for a frame prompt. Prompt layers describe separate
+concerns such as kernel invariants, world context, frame duty, strategy,
+capabilities, operational policy, output contract, evidence window, and current
+user interjection. The compiler collapses these layers into the plain
+`PromptSpec` consumed by the runtime while preserving the layer metadata for
+inspection, generated artifacts, and authoring tools.
+
 ### Capability Manifest
 
 The list of tools, interaction primitives, provider access, and risk policy

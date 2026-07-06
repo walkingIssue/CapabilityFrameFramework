@@ -60,7 +60,8 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         IReadOnlyList<IFrameActor> actors,
         IReadOnlyList<IOutputValidator> outputValidators,
         IReadOnlyList<IInteractionSubmissionReducer> interactionSubmissionReducers,
-        RuntimeDescriptor descriptor)
+        RuntimeDescriptor descriptor,
+        IRuntimeStore store)
     {
         Frames = frames;
         Flow = flow;
@@ -71,9 +72,10 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         OutputValidators = outputValidators;
         InteractionSubmissionReducers = interactionSubmissionReducers;
         Descriptor = descriptor;
+        _store = store;
     }
 
-    private readonly InMemoryRuntimeStore _store = new();
+    private readonly IRuntimeStore _store;
 
     public RuntimeDescriptor Descriptor { get; }
     public IFrameRegistry Frames { get; }
@@ -96,7 +98,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         IReadOnlyList<IFrameActor> actors,
         IReadOnlyList<IOutputValidator> outputValidators,
         IReadOnlyList<IInteractionSubmissionReducer> interactionSubmissionReducers,
-        RuntimeStoreMode storeMode)
+        IRuntimeStore store)
     {
         var frameRegistry = new FrameRegistry();
         foreach (var frame in frames)
@@ -111,7 +113,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         }
 
         var descriptor = new RuntimeDescriptor(
-            storeMode,
+            store.Mode,
             frames
                 .Select(frame => new FrameRegistrationDescriptor(
                     frame.Id,
@@ -144,7 +146,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             actors
                 .Select(actor => new RuntimeExtensionDescriptor(
                     actor.Id,
-                    actor.GetType().FullName ?? actor.GetType().Name))
+                    ImplementationType(actor)))
                 .ToArray(),
             outputValidators
                 .Select(validator => new RuntimeExtensionDescriptor(
@@ -166,7 +168,8 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             actors.ToArray(),
             outputValidators.ToArray(),
             interactionSubmissionReducers.ToArray(),
-            descriptor);
+            descriptor,
+            store);
     }
 
     public ValueTask<FrameworkSession> StartSessionAsync(
@@ -195,6 +198,16 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             var workItem = state.NextOpenWorkItem();
             if (workItem is null)
             {
+                if (state.InteractionSpecs.Any(spec => spec.Status == InteractionSpecStatus.Open))
+                {
+                    return new RuntimeTurnResult(
+                        RuntimeRunStatus.WaitingForUser,
+                        sessionId,
+                        turns,
+                        "Runtime is waiting for an open user interaction.",
+                        state.Snapshot());
+                }
+
                 return new RuntimeTurnResult(
                     RuntimeRunStatus.NoOpenWork,
                     sessionId,
@@ -214,7 +227,18 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             }
 
             var executed = await ExecuteOneAsync(state, workItem, definition, cancellationToken);
+            _store.Save(state);
             turns++;
+            if (executed == RuntimeRunStatus.DebugPaused)
+            {
+                return new RuntimeTurnResult(
+                    RuntimeRunStatus.DebugPaused,
+                    sessionId,
+                    turns,
+                    "Runtime paused after a debug dump boundary.",
+                    state.Snapshot());
+            }
+
             if (executed == RuntimeRunStatus.WaitingForUser)
             {
                 return new RuntimeTurnResult(
@@ -350,6 +374,7 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
 
         await DispatchFlowAsync(state, frame, closedWorkItem, null, result, cancellationToken);
         await RefreshReadModelsAsync(state, cancellationToken);
+        _store.Save(state);
         return await RunUntilBlockedAsync(request.SessionId, maxTurns, cancellationToken);
     }
 
@@ -405,7 +430,8 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             state.Graph,
             localContext,
             prompt,
-            definition.OutputType);
+            definition.OutputType,
+            BuildInvocationPacket(state, frame, definition, activeWorkItem, localContext, prompt));
         var actor = Actors.FirstOrDefault(candidate => candidate.CanHandle(actorContext));
         if (actor is null)
         {
@@ -425,6 +451,20 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         }
 
         var normalizedJson = JsonSerializer.Serialize(actorResult.Output, definition.OutputType);
+        await DispatchRuntimeHooksAsync(
+            RuntimeHookPhase.AfterActorOutputReceived,
+            RuntimeHookAccess.ReadOnly,
+            state,
+            frame,
+            activeWorkItem,
+            null,
+            null,
+            null,
+            null,
+            cancellationToken,
+            new RuntimeHookPayload(
+                "actor_output",
+                normalizedJson));
         var validation = await ValidateOutputAsync(
             state,
             frame,
@@ -433,6 +473,24 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
             actorResult.RawJson ?? normalizedJson,
             normalizedJson,
             cancellationToken);
+        await DispatchRuntimeHooksAsync(
+            RuntimeHookPhase.AfterOutputValidation,
+            RuntimeHookAccess.ReadOnly,
+            state,
+            frame,
+            activeWorkItem,
+            null,
+            null,
+            null,
+            null,
+            cancellationToken,
+            new RuntimeHookPayload(
+                "output_validation",
+                JsonSerializer.Serialize(new
+                {
+                    validation.IsValid,
+                    Issues = validation.Issues
+                })));
         if (!validation.IsValid)
         {
             await RejectArtifactAsync(
@@ -445,6 +503,11 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
                 normalizedJson,
                 validation,
                 cancellationToken);
+            if (state.ConsumeDebugPauseRequest())
+            {
+                return RuntimeRunStatus.DebugPaused;
+            }
+
             return RuntimeRunStatus.ArtifactRejected;
         }
 
@@ -517,10 +580,63 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         await DispatchFlowAsync(state, frame, closedWorkItem, artifact, reducerResult, cancellationToken);
         await RefreshReadModelsAsync(state, cancellationToken);
         await DispatchRuntimeHooksAsync(RuntimeHookPhase.AfterTraceCommitted, RuntimeHookAccess.ReadOnly, state, frame, closedWorkItem, artifact, null, null, null, cancellationToken);
+        _store.Save(state);
+
+        if (state.ConsumeDebugPauseRequest())
+        {
+            return RuntimeRunStatus.DebugPaused;
+        }
 
         return reducerResult.InteractionSpecs.Count > 0
             ? RuntimeRunStatus.WaitingForUser
             : RuntimeRunStatus.NoOpenWork;
+    }
+
+    private static FrameInvocationPacket BuildInvocationPacket(
+        RuntimeSessionState state,
+        CapabilityFrameEnvelope frame,
+        ICapabilityFrameDefinition definition,
+        WorkItem workItem,
+        object localContext,
+        PromptSpec prompt)
+    {
+        var sliceSpec = definition is IGraphSliceFrameDefinition sliceDefinition
+            ? sliceDefinition.GraphSlice
+            : GraphSliceSpec.All;
+        var graphSlice = ApplyGraphSlice(state.Graph, sliceSpec);
+        var activeConstraints = graphSlice.Nodes
+            .Where(node => node.Kind.Contains("constraint", StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        return new FrameInvocationPacket(
+            frame.Id,
+            definition.Id,
+            workItem.Id,
+            workItem.Kind,
+            frame.ActiveActor,
+            frame.Manifest,
+            frame.OutputContract,
+            sliceSpec,
+            graphSlice,
+            sliceSpec.IncludeOpenWorkItems
+                ? state.WorkItems.Where(item => item.Status == WorkItemStatus.Open).ToArray()
+                : [],
+            activeConstraints,
+            JsonSerializer.Serialize(localContext, localContext.GetType()),
+            prompt);
+    }
+
+    private static GraphSnapshot ApplyGraphSlice(GraphSnapshot graph, GraphSliceSpec spec)
+    {
+        var nodes = graph.Nodes
+            .Where(node => spec.NodeKinds.Count == 0 || spec.NodeKinds.Contains(node.Kind, StringComparer.Ordinal))
+            .Where(node => spec.NodeStatuses.Count == 0 || spec.NodeStatuses.Contains(node.Status))
+            .ToArray();
+        var nodeIds = nodes.Select(node => node.Id).ToHashSet(StringComparer.Ordinal);
+        var edges = graph.Edges
+            .Where(edge => spec.EdgeKinds.Count == 0 || spec.EdgeKinds.Contains(edge.Kind, StringComparer.Ordinal))
+            .Where(edge => nodeIds.Contains(edge.FromNodeId) && nodeIds.Contains(edge.ToNodeId))
+            .ToArray();
+        return new GraphSnapshot(graph.SessionId, graph.Revision, nodes, edges);
     }
 
     private async ValueTask<OutputValidationResult> ValidateOutputAsync(
@@ -661,9 +777,11 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
                     intent.Properties))
                 .ToArray());
 
+        var decisions = new List<FrameFlowDecision>();
         foreach (var rule in Flow.OrderedRules.Where(rule => rule.Applies(flowContext)))
         {
             var decision = rule.Evaluate(flowContext);
+            decisions.Add(decision);
             foreach (var item in decision.WorkItemsToAdd)
             {
                 state.WorkItems.Add(item);
@@ -692,6 +810,25 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
                 null,
                 cancellationToken);
         }
+
+        await DispatchRuntimeHooksAsync(
+            RuntimeHookPhase.AfterFlow,
+            RuntimeHookAccess.ReadOnly,
+            state,
+            frame,
+            workItem,
+            artifact,
+            null,
+            null,
+            null,
+            cancellationToken,
+            new RuntimeHookPayload(
+                "flow_result",
+                JsonSerializer.Serialize(new
+                {
+                    FlowContext = flowContext,
+                    Decisions = decisions
+                })));
     }
 
     private void ApplyReducerResult(
@@ -766,7 +903,8 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         InteractionSpec? interactionSpec,
         UserSubmission? submission,
         StateEvent? stateEvent,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        RuntimeHookPayload? payload = null)
     {
         foreach (var hook in RuntimeHooks.Where(hook => hook.Phases.Contains(phase)))
         {
@@ -781,8 +919,13 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
                 interactionSpec,
                 submission,
                 stateEvent,
-                state.Trace.ToArray()), cancellationToken);
+                state.Trace.ToArray(),
+                payload), cancellationToken);
             state.ReadModelPatches.AddRange(result.ReadModelPatches);
+            if (result.PauseRuntime)
+            {
+                state.RequestDebugPause();
+            }
         }
     }
 
@@ -841,6 +984,13 @@ public sealed class CapabilityFrameRuntime : ICapabilityFrameRuntime
         }
 
         return merged;
+    }
+
+    private static string ImplementationType(IFrameActor actor)
+    {
+        return actor is IFrameActorDescriptorOverride descriptor
+            ? descriptor.ImplementationType
+            : actor.GetType().FullName ?? actor.GetType().Name;
     }
 
     private static void ReplaceFrame(
@@ -906,5 +1056,7 @@ public sealed record RuntimeHookDescriptor(
 
 public enum RuntimeStoreMode
 {
-    InMemory
+    InMemory,
+    FileSystem,
+    SqlServer
 }

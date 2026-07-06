@@ -107,6 +107,36 @@ public sealed record PromptSpec(
     string SystemInstructions,
     string UserPrompt);
 
+public sealed record GraphSliceSpec(
+    IReadOnlyList<string> NodeKinds,
+    IReadOnlyList<NodeStatus> NodeStatuses,
+    IReadOnlyList<string> EdgeKinds,
+    bool IncludeOpenWorkItems,
+    int TraceWindow)
+{
+    public static GraphSliceSpec All { get; } = new([], [], [], true, 32);
+}
+
+public sealed record FrameInvocationPacket(
+    string FrameId,
+    string FrameDefinitionId,
+    string WorkItemId,
+    string WorkItemKind,
+    ActorKind Actor,
+    CapabilityManifest Manifest,
+    OutputContract OutputContract,
+    GraphSliceSpec GraphSliceSpec,
+    GraphSnapshot GraphSlice,
+    IReadOnlyList<WorkItem> OpenWorkItems,
+    IReadOnlyList<GraphNode> ActiveConstraintNodes,
+    string LocalContextJson,
+    PromptSpec Prompt);
+
+public interface IGraphSliceFrameDefinition
+{
+    GraphSliceSpec GraphSlice { get; }
+}
+
 public sealed record FrameExecutionContext(
     FrameworkSession Session,
     WorkItem WorkItem,

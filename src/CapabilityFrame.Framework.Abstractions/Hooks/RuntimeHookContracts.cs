@@ -13,10 +13,13 @@ namespace CapabilityFrame.Framework.Abstractions.Hooks;
 public enum RuntimeHookPhase
 {
     BeforeFrameDispatch,
+    AfterActorOutputReceived,
+    AfterOutputValidation,
     AfterArtifactValidated,
     BeforeReduction,
     AfterReduction,
     BeforeFlow,
+    AfterFlow,
     AfterTraceCommitted
 }
 
@@ -37,11 +40,17 @@ public sealed record RuntimeHookContext(
     InteractionSpec? InteractionSpec,
     UserSubmission? Submission,
     StateEvent? StateEvent,
-    IReadOnlyList<TraceRecord> Trace);
+    IReadOnlyList<TraceRecord> Trace,
+    RuntimeHookPayload? Payload = null);
+
+public sealed record RuntimeHookPayload(
+    string Kind,
+    string Json);
 
 public sealed record RuntimeHookResult(
     IReadOnlyList<HookDirective> Directives,
-    IReadOnlyList<ReadModelPatch> ReadModelPatches)
+    IReadOnlyList<ReadModelPatch> ReadModelPatches,
+    bool PauseRuntime = false)
 {
     public static RuntimeHookResult Empty { get; } = new([], []);
 }

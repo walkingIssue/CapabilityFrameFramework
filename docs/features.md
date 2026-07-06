@@ -24,7 +24,7 @@ var runtime = CapabilityFrameRuntime
 The builder owns composition. The built runtime owns orchestration. Stores own
 session state.
 
-The current runtime supports a serial in-memory loop:
+The current runtime supports a serial loop over injectable stores:
 
 - `StartSessionAsync(...)` creates a durable session snapshot,
 - `RunUntilBlockedAsync(...)` executes open work items until completion,
@@ -33,8 +33,9 @@ The current runtime supports a serial in-memory loop:
   registered submission reducer, dispatches flow rules, refreshes read models,
   and resumes execution.
 
-This proves the kernel loop without baking in a product domain. Production
-storage and concrete provider clients are still outside the current slice.
+This proves the kernel loop without baking in a product domain. The default
+store remains in-memory for tests; `CapabilityFrame.Framework.SqlServer`
+provides the first durable SQL Server/Azure SQL store.
 
 ## Dependency Injection
 
@@ -130,6 +131,245 @@ Concrete provider clients are intentionally not in the kernel. OpenAI,
 OpenRouter, Groq, local models, or hosted internal models can each implement
 `IInferenceProvider` without changing frame or runtime code.
 
+## Microsoft Chat Client Actor
+
+`CapabilityFrame.Framework.Microsoft` adds a Microsoft substrate adapter over
+`Microsoft.Extensions.AI.IChatClient`.
+
+```csharp
+framework.AddMicrosoftChatClientActor(chatClient);
+```
+
+The adapter receives the framework's `FrameInvocationPacket`, sends only the
+current frame instructions, output contract, manifest, and selected graph slice
+to the chat client, then parses the JSON response back into the frame output
+type. It does not use Microsoft HarnessAgent as the default executor, because
+the framework owns memory selection, authority, reducer mutation, and trace.
+
+## Audit Modes
+
+Each session declares a deterministic `WorkflowAuditMode`:
+
+```csharp
+public enum WorkflowAuditMode
+{
+    ResultGraphOnly,
+    AgentExecutionTrace,
+    DebugStepThrough
+}
+```
+
+`ResultGraphOnly` is the default "let it rip" mode. The framework records its
+normal graph, artifacts, state events, read models, and trace, but the Microsoft
+chat-client adapter does not capture raw chat request/response records.
+
+`AgentExecutionTrace` enables agent substrate capture. The Microsoft chat-client
+adapter records a `MicrosoftChatClientAuditRecord` through an injected
+`IMicrosoftChatClientAuditSink`. That record is correlated with session id,
+frame id, frame definition id, work item id, work item kind, and audit mode.
+Hosts decide whether sensitive data is included; when disabled, message and
+response text are redacted but lengths, model metadata, and usage metadata are
+still captured.
+
+`DebugStepThrough` combines agent execution tracing with compiled debug workflow
+instrumentation. A debug workflow can register the generated debug dump hook so
+the runtime emits `debug.json_dumps`, returns `RuntimeRunStatus.DebugPaused`,
+and resumes only when the host invokes the runtime again.
+
+The important deployment invariant: audit capture is selected per session/run,
+not hidden behind a global always-on client. Hosts should build or resolve the
+Microsoft chat client per tenant/workflow/session policy and attach middleware,
+OpenTelemetry, or audit sinks only for `AgentExecutionTrace` and
+`DebugStepThrough`.
+
+## SQL Server Store
+
+`CapabilityFrame.Framework.SqlServer` adds:
+
+```csharp
+framework.UseSqlServerStores(connectionString);
+```
+
+The schema stores framework envelopes in relational tables and task graph
+nodes/edges in SQL Server graph tables. Runtime writes are transactional and
+can be reloaded after process restart. The first implementation persists and
+reloads runtime snapshots through the durable schema; later query APIs should
+load frame-specific graph slices directly instead of hydrating every envelope.
+
+## YAML Authoring Compiler
+
+`CapabilityFrame.Framework.Authoring` compiles declarative YAML definition
+bundles into builder registrations.
+
+```csharp
+var module = new CapabilityModuleYamlCompiler().CompileFile("module.yaml");
+framework.AddCompiledModule(module);
+```
+
+The compiler supports local `$ref` references, cycle diagnostics,
+source-positioned errors, known interaction primitive validation, and C# type
+binding for frames, flow rules, hooks, actors, validators, materializers, and
+submission reducers. Reducer logic stays in C# in this slice.
+
+The compiler also supports a componentized authoring lane for frames and
+model-callable tools. A YAML frame component can declare its id, work item kind,
+actor, prompt templates, allowed UI primitives, attached tools, output
+contract metadata, and transition policy. The compiler preserves that
+definition as a `CompiledFrameComponentDefinition` and emits a separate C#
+source file for the frame class. Tool components work the same way: YAML
+declares the model-visible tool component and the compiler emits a separate C#
+catalog class that can later be bound to a real skill, MCP tool, or typed .NET
+tool adapter.
+
+```yaml
+module:
+  id: support.workflow
+
+tools:
+  - name: BuildSupportPriorityCheckpoint
+    className: BuildSupportPriorityCheckpointTool
+    namespace: Generated.Support.Tools
+    description: Builds the support priority checkpoint primitive.
+    skillRef: ./skills/support-priority.yaml
+    bindingType: Support.Workflow.Tools.SupportPriorityCheckpointBinder
+
+frames:
+  - id: support.triage
+    className: SupportTriageFrame
+    namespace: Generated.Support.Frames
+    workItemKind: support.triage
+    actor: SmallModel
+    tools:
+      - BuildSupportPriorityCheckpoint
+    allowedPrimitives:
+      - SupportPriorityCheckpoint
+    prompt:
+      system: |
+        You triage one support request and return one interaction spec.
+      user: |
+        Goal: {{goal}}
+        Initial query: {{initialUserQuery}}
+    output:
+      type: InteractionSpecOutput
+      artifactKind: SupportPriorityInteraction
+      requiresStoredInteractionSpec: true
+    transition:
+      mayReduce: true
+      requiresUserInteraction: true
+
+deployment:
+  entryFrameId: support.triage
+```
+
+Prompts can be authored as a stack of layers. The compiler collapses the stack
+into `PromptSpec.SystemInstructions` and `PromptSpec.UserPrompt` before runtime
+dispatch, while retaining the original `CompiledPromptLayerDefinition` entries
+for artifact inspection and authoring surfaces. Layers can live in separate
+YAML files and be reused through local `$ref`.
+
+```yaml
+# prompts.yaml
+layers:
+  - layer: L5Kernel
+    text: |
+      You are operating inside a capability-frame runtime.
+      Emit only the contracted artifact; never mutate state directly.
+  - layer: L3Duty
+    text: |
+      You are the intake frame. Decide which implementation direction should be developed first.
+  - layer: L1Capabilities
+    includeTools: true
+    includePrimitiveCatalog: true
+    includeOutputContract: true
+  - layer: L0UserInterjection
+    role: user
+    text: |
+      Current user request: {{goal}}
+```
+
+```yaml
+frames:
+  - id: coding.intake
+    workItemKind: coding.intake
+    tools:
+      - BuildCodingTaskDirectionCards
+    allowedPrimitives:
+      - CodingTaskDirectionCards
+    prompt:
+      stack:
+        - $ref: ./prompts.yaml#/layers/0
+        - $ref: ./prompts.yaml#/layers/1
+        - $ref: ./prompts.yaml#/layers/2
+        - $ref: ./prompts.yaml#/layers/3
+```
+
+This is intentionally closer to agent-framework-style declarative authoring,
+but the semantics remain ours:
+
+- YAML composes components and prompt surfaces.
+- Generated frame files are ordinary C# source files.
+- Reducers, validators, hooks, materializers, and complex flow rules still bind
+  to explicit C# classes.
+- Unknown primitives and undeclared tool references fail compilation with
+  source-linked diagnostics.
+- The generated files are available through `CompiledCapabilityModule.GeneratedSourceFiles`
+  so a host can write them to disk, include them in a build, show them in an
+  artifact pane, or feed them into a later compilation step.
+
+Current limitation: declarative frame components emit source files but are not
+automatically compiled and dynamically loaded by `AddCompiledModule(...)`.
+Runtime registration still uses explicit C# frame types in this slice. The next
+step is a build pipeline that takes `GeneratedSourceFiles`, compiles them with
+application C# sources, and then registers the resulting frame/tool types.
+
+### Runtime And Debug Workflow Variants
+
+The authoring compiler emits two workflow variants for generated frame/tool
+components:
+
+- `runtime`: the deployable workflow target intended for normal execution.
+- `debug`: a separate generated workflow target intended for inspected
+  execution, checkpoint surfaces, and step-by-step UI tooling.
+
+The variants are separate source targets, not a hidden runtime flag. Runtime
+files keep the author-provided class names and namespaces. Debug files are
+emitted under `Debug/`, use `Debug` class suffixes, and include a deterministic
+debug dump runtime hook. The model-facing frame prompt is unchanged; the agent
+does not need to know that the workflow is running in debug mode.
+
+For example, one YAML frame named `CodingIntakeFrame` produces:
+
+```text
+Frames/CodingIntakeFrame.cs                  variant: runtime
+Tools/BuildCodingTaskDirectionCardsTool.cs   variant: runtime
+Debug/Frames/CodingIntakeFrameDebug.cs       variant: debug
+Debug/Tools/BuildCodingTaskDirectionCardsToolDebug.cs variant: debug
+Debug/Hooks/CodingAgentWorkflowDebugJsonDumpHook.cs variant: debug
+```
+
+This lets hosts compile and deploy either workflow variant against the same
+work item shape. The runtime remains deterministic and generic; debug behavior
+is authored/compiled into the workflow target.
+
+The generated debug hook uses the framework's runtime hook phases to serialize
+the input/output boundary context at each step into append-only read-model
+patches keyed by `debug.json_dumps`. It captures frame dispatch input, actor
+output payloads, validation results, artifact/reducer/flow boundaries, and the
+post-trace state visible to the host UI.
+
+When a debug dump hook runs it requests a runtime pause. The runtime coalesces
+all pause requests during the current atomic frame turn, persists the produced
+debug dump patches with the session snapshot, and returns
+`RuntimeRunStatus.DebugPaused`. A host can poll/read the session, render the
+debug JSON dumps, and call `RunUntilBlockedAsync(...)` again to continue. If
+the paused turn opened a user interaction, the follow-up call returns
+`RuntimeRunStatus.WaitingForUser`.
+
+Current limitation: pause happens at the safe committed turn boundary, not
+halfway through a frame invocation. The debug patches still include the
+internal hook phases from that turn, but true instruction-pointer stepping
+inside one frame would require a resumable runtime state machine.
+
 ## Output Validators
 
 Output validators are registered framework extensions:
@@ -194,7 +434,8 @@ The current runtime slice implements:
 
 - `CapabilityFrameRuntime.CreateBuilder()`,
 - `ICapabilityFrameBuilder.Build()`,
-- in-memory store mode selection,
+- injectable runtime stores,
+- in-memory and SQL Server store modes,
 - frame registration,
 - actor registration,
 - output validator registration,
@@ -208,7 +449,9 @@ The current runtime slice implements:
 - build-time validation for duplicate ids and missing store configuration,
 - session creation,
 - serial frame execution,
+- explicit frame invocation packets,
 - inference-provider actor adapter,
+- Microsoft `IChatClient` actor adapter,
 - artifact persistence,
 - output validation before reduction,
 - reducer-batch application,
@@ -219,10 +462,9 @@ The current runtime slice implements:
 - trace emission,
 - read-model refresh.
 
-The slice intentionally keeps persistence in memory and uses pluggable
-`IFrameActor` and `IInferenceProvider` implementations. It does not yet include
-concrete provider clients, primitive/submission validator decomposition, or full
-hook directive handling.
+The slice intentionally keeps provider choice pluggable. It does not yet include
+primitive/submission validator decomposition, direct SQL graph-slice query APIs,
+or full hook directive handling.
 
 ## Smoke Test
 
@@ -230,7 +472,9 @@ The best smoke tests for this slice are:
 
 1. a non-travel echo composition test,
 2. a frame execution test using a scripted actor,
-3. an interaction submission test proving user input can resume the runtime.
+3. a Microsoft chat-client adapter test,
+4. a YAML compiler `$ref` and diagnostics test,
+5. an interaction submission test proving user input can resume the runtime.
 
 The composition smoke still looks like:
 

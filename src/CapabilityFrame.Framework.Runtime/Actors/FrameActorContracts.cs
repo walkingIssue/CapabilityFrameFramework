@@ -12,7 +12,8 @@ public sealed record FrameActorContext(
     GraphSnapshot Graph,
     object LocalContext,
     PromptSpec Prompt,
-    Type OutputType);
+    Type OutputType,
+    FrameInvocationPacket InvocationPacket);
 
 public sealed record FrameActorResult(
     object Output,
@@ -27,4 +28,9 @@ public interface IFrameActor
     ValueTask<FrameActorResult> ExecuteAsync(
         FrameActorContext context,
         CancellationToken cancellationToken = default);
+}
+
+public interface IFrameActorDescriptorOverride
+{
+    string ImplementationType { get; }
 }
