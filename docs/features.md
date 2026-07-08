@@ -40,6 +40,37 @@ This proves the kernel loop without baking in a product domain. The default
 store remains in-memory for tests; `CapabilityFrame.Framework.SqlServer`
 provides the first durable SQL Server/Azure SQL store.
 
+## Frame Invocation Packets And Graph Slices
+
+Every model-backed frame is invoked through a `FrameInvocationPacket`. The
+packet is the runtime's explicit answer to "what does this actor know right
+now?" It contains:
+
+- frame id and frame definition id,
+- work item id and kind,
+- actor kind,
+- capability manifest,
+- output contract,
+- selected graph slice,
+- open work items included for this frame,
+- active constraint nodes included for this frame,
+- serialized local frame context,
+- collapsed prompt.
+
+Frames can implement `IGraphSliceFrameDefinition` to declare a `GraphSliceSpec`.
+The current spec supports:
+
+- `NodeKinds` to include only selected graph node kinds,
+- `NodeStatuses` to include only selected node statuses,
+- `EdgeKinds` to include only selected edge kinds,
+- `IncludeOpenWorkItems` to expose or hide open work summaries,
+- `TraceWindow` to bound the trace/evidence window.
+
+The default is `GraphSliceSpec.All`, which is convenient for tests and early
+proofs. Production frames should prefer smaller slices so chat history never
+becomes canonical memory. The graph, read models, and trace are memory; the
+prompt receives only the selected projection needed by the current frame.
+
 ## Work Item Scheduling
 
 `WorkItemSchedule` adds domain-neutral scheduling metadata to work items:
@@ -309,6 +340,23 @@ declares the model-visible tool component and the compiler emits a separate C#
 catalog class that can later be bound to a real skill, MCP tool, or typed .NET
 tool adapter.
 
+The same compiler can be invoked through the CLI/dotnet-tool project:
+
+```powershell
+capability-frame compile `
+  --input workflows\support.workflow.yaml `
+  --out src\Support.Api\Generated\SupportWorkflow `
+  --namespace Support.Api.Generated.SupportWorkflow `
+  --clean
+```
+
+The tool writes deterministic source files, a generated builder registration
+extension, and `capability-frame.generated.json`. It does not configure
+providers, stores, tenant policy, or secrets; host applications keep those in
+normal .NET DI. See [Capability Frame Compiler Tool](compiler-tool.md) for the
+exact command contract, expected YAML shape, generated output shape, and
+do/don't guidance.
+
 ```yaml
 module:
   id: support.workflow
@@ -400,15 +448,17 @@ but the semantics remain ours:
   to explicit C# classes.
 - Unknown primitives and undeclared tool references fail compilation with
   source-linked diagnostics.
-- The generated files are available through `CompiledCapabilityModule.GeneratedSourceFiles`
-  so a host can write them to disk, include them in a build, show them in an
-  artifact pane, or feed them into a later compilation step.
+- The generated files are available through
+  `CompiledCapabilityModule.GeneratedSourceFiles` so a host can write them to
+  disk, include them in a build, show them in an artifact pane, or feed them
+  into a later compilation step.
+- The CLI compiler tool writes those generated files to disk and emits a
+  builder registration extension for generated frame/debug components.
 
-Current limitation: declarative frame components emit source files but are not
-automatically compiled and dynamically loaded by `AddCompiledModule(...)`.
-Runtime registration still uses explicit C# frame types in this slice. The next
-step is a build pipeline that takes `GeneratedSourceFiles`, compiles them with
-application C# sources, and then registers the resulting frame/tool types.
+Current limitation: the CLI writes source; it does not dynamically compile or
+load assemblies. Host applications include the generated files in their normal
+.NET build and keep registering hand-written reducers, hooks, validators,
+materializers, stores, providers, and product DTO adapters in application code.
 
 ### Runtime And Debug Workflow Variants
 

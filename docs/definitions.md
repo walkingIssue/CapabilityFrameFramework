@@ -86,6 +86,14 @@ user interjection. The compiler collapses these layers into the plain
 `PromptSpec` consumed by the runtime while preserving the layer metadata for
 inspection, generated artifacts, and authoring tools.
 
+### Compiler Tool
+
+The command-line path from declarative workflow YAML to deterministic generated
+C# source files. The tool emits frame/tool/debug source, a builder registration
+extension, and a manifest. It does not execute workflows, dynamically load
+assemblies, configure providers, or own secrets; those remain host application
+concerns.
+
 ### Capability Manifest
 
 The list of tools, interaction primitives, provider access, and risk policy

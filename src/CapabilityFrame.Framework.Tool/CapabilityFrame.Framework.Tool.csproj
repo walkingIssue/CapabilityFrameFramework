@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>capability-frame</ToolCommandName>
+    <PackageId>CapabilityFrame.Framework.Tool</PackageId>
+    <Description>Command line tooling for Capability Frame workflow authoring.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CapabilityFrame.Framework.Authoring\CapabilityFrame.Framework.Authoring.csproj" />
+    <ProjectReference Include="..\CapabilityFrame.Framework.Runtime\CapabilityFrame.Framework.Runtime.csproj" />
+  </ItemGroup>
+
+</Project>
