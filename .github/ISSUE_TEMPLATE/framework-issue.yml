@@ -1,0 +1,145 @@
+name: Capability Frame issue
+description: Report a bug, propose a design slice, or request framework work.
+title: "[Area] Short, concrete title"
+labels: ["triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Capability Frame Framework.
+
+        This project is a typed, auditable runtime for model-mediated work. The useful issue shape is usually:
+
+        `work item -> capability frame -> scoped actor context -> validated artifact -> reducer-owned graph mutation -> trace/read-model projection`
+
+  - type: checkboxes
+    id: issue_kind
+    attributes:
+      label: Issue kind
+      description: Pick every category that applies.
+      options:
+        - label: Bug or regression
+        - label: Design / architecture proposal
+        - label: Feature request
+        - label: Refactor / file split
+        - label: Documentation
+        - label: Test coverage
+        - label: Question / needs clarification
+
+  - type: checkboxes
+    id: area
+    attributes:
+      label: Framework area
+      description: Which part of the framework is affected?
+      options:
+        - label: Abstractions / public contracts
+        - label: Runtime execution loop
+        - label: Frames / manifests / invocation packets
+        - label: Reducers / flow rules / state events
+        - label: Graph / read models / trace
+        - label: Interaction specs / user submissions
+        - label: Scheduling / async / fan-out fan-in
+        - label: YAML authoring compiler
+        - label: CLI compiler tool
+        - label: Microsoft adapter / IChatClient
+        - label: SQL Server store
+        - label: Skills / MCP / external tooling integration
+        - label: Authority / roles / policy boundaries
+        - label: Tests / samples
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What should change, fail less, or become possible?
+      placeholder: "The runtime should..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why it matters
+      description: What invariant, user workflow, host-app integration, or developer experience does this support?
+      placeholder: "This matters because..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: current_behavior
+    attributes:
+      label: Current behavior
+      description: For bugs, describe what happens now. For proposals, describe the current limitation.
+      placeholder: "Currently..."
+
+  - type: textarea
+    id: desired_behavior
+    attributes:
+      label: Desired behavior
+      description: What should happen instead?
+      placeholder: "Expected..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: frame_context
+    attributes:
+      label: Frame/runtime context
+      description: If relevant, name the frame, work item kind, actor, manifest/tool, reducer, flow rule, graph payload, or store path.
+      placeholder: |
+        Frame:
+        Work item kind:
+        Actor:
+        Manifest/tool:
+        Reducer/flow:
+        Graph/read-model/trace:
+
+  - type: textarea
+    id: authority
+    attributes:
+      label: Authority, tooling, and context boundaries
+      description: If this touches skills, MCP, tools, providers, graph slices, or side effects, describe what must be allowed or denied.
+      placeholder: |
+        Allowed:
+        Denied:
+        Required role/policy:
+        Context visible to frame:
+        Side-effect risk:
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction or example
+      description: Include commands, YAML, C# snippets, trace notes, failing tests, or a minimal scenario.
+      render: shell
+      placeholder: |
+        dotnet test CapabilityFrameFramework.slnx --no-restore
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Concrete checks that would make this issue done.
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+        - [ ] Tests or docs updated.
+    validations:
+      required: true
+
+  - type: textarea
+    id: risks
+    attributes:
+      label: Risks and constraints
+      description: What should not change? What invariant must be preserved?
+      placeholder: |
+        - The model must not own canonical state.
+        - Reducers remain the only path into graph mutation.
+        - Prompt history is not canonical memory.
+        - Deny-by-default for external tools/side effects.
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional notes
+      description: Links, screenshots, related issues, implementation sketches, or open questions.
